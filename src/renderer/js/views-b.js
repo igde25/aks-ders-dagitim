@@ -1,0 +1,2384 @@
+/* =========================================================
+   NOCTIS · Görünümler II (Atamalar, Program, Raporlar, Ayarlar)
+   ========================================================= */
+(function () {
+  const N = window.N;
+  const { esc, uid } = N.util;
+  const icon = N.icon;
+  const ui = N.ui;
+  const store = N.store;
+  N.views = N.views || {};
+
+  function head(title, sub, right = '', eyebrow = '') {
+    return `<div class="page-head">
+      <div>${eyebrow ? `<div class="eyebrow">${esc(eyebrow)}</div>` : ''}<h2>${title}</h2><div class="sub">${sub}</div></div>
+      <div class="toolbar">${right}</div>
+    </div>`;
+  }
+
+  const lessonName = (id) => (store.lesson(id) || {}).name || 'Ders';
+  const lessonShort = (id) => (store.lesson(id) || {}).short || '?';
+  const lessonColor = (id) => (store.lesson(id) || {}).color || 'var(--accent)';
+  const teacherName = (id) => (store.teacher(id) || {}).name || 'Öğretmen atanmadı';
+  const classNames = (ids) => (ids || []).map((id) => (store.klass(id) || {}).name).filter(Boolean).join(', ');
+  const roomName = (id) => (store.room(id) || {}).name || '';
+
+  /* =====================================================
+     ATAMALAR
+     ===================================================== */
+  const assignUI = { filter: 'all' };
+
+  function assignmentForm() {
+    const s = store.state;
+    const selected = new Set();
+    if (!s.classes.length || !s.lessons.length) {
+      return ui.toast('Önce tanımlar gerekli', 'Atama yapmak için en az bir sınıf ve ders olmalı.', 'warn');
+    }
+    ui.modal({
+      title: 'Yeni Atama',
+      sub: 'Sınıf · Ders · Öğretmen',
+      width: '700px',
+      body: `<div class="form-grid">
+        <div class="field span-2"><label> Sınıflar <span class="faint">(ortak ders için birden fazla seçin)</span></label>
+          <div class="choice-row" data-classes>${s.classes.map((c) => `<button type="button" class="choice" data-class="${c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('')}</div>
+        </div>
+        <div class="field"><label>Ders</label><select class="select" name="lesson">${s.lessons.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Haftalık Saat</label><input class="input" type="number" name="weeklyHours" min="1" max="40" value="${s.lessons[0] ? s.lessons[0].weeklyHours : 4}" /></div>
+        <div class="field"><label>Öğretmen</label><select class="select" name="teacher"><option value="">— Atanmadı —</option>${s.teachers.map((t) => `<option value="${t.id}">${esc(t.name)} · ${esc(t.branch)}</option>`).join('')}</select></div>
+        <div class="field"><label>Derslik</label><select class="select" name="room"><option value="">— Atanmadı —</option>${s.rooms.map((r) => `<option value="${r.id}">${esc(r.name)} · ${esc(r.type)}</option>`).join('')}</select></div>
+        <div class="field span-2"><div class="form-note">Aynı ders ve sınıf için ikinci bir atama oluşturmadan önce mevcut atamayı düzenlemeniz önerilir. Ortak derslerde birden fazla sınıf seçebilirsiniz.</div></div>
+      </div>`,
+      foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Atamayı Kaydet</button>`,
+      onMount(wrap, close) {
+        wrap.querySelectorAll('[data-class]').forEach((b) => b.addEventListener('click', () => {
+          const id = b.dataset.class;
+          if (selected.has(id)) { selected.delete(id); b.classList.remove('active'); }
+          else { selected.add(id); b.classList.add('active'); }
+        }));
+        const lessonSel = wrap.querySelector('[name="lesson"]');
+        const hourInput = wrap.querySelector('[name="weeklyHours"]');
+        lessonSel.addEventListener('change', () => {
+          const l = store.lesson(lessonSel.value);
+          if (l) hourInput.value = l.weeklyHours;
+        });
+        wrap.querySelector('[data-save]').addEventListener('click', () => {
+          if (!selected.size) return ui.toast('Sınıf seçin', 'En az bir sınıf işaretleyin.', 'error');
+          const lessonId = lessonSel.value;
+          const teacherId = wrap.querySelector('[name="teacher"]').value;
+          const roomId = wrap.querySelector('[name="room"]').value;
+          const hours = N.util.clamp(parseInt(hourInput.value, 10) || 1, 1, 40);
+          const classIds = [...selected];
+
+          const dup = s.assignments.find((a) => a.lessonId === lessonId && a.classIds.some((c) => classIds.includes(c)));
+          if (dup) return ui.toast('Bu atama zaten var', `${classNames(dup.classIds)} · ${lessonName(lessonId)} için zaten bir atama tanımlı.`, 'error');
+
+          for (const cid of classIds) {
+            const cls = store.klass(cid);
+            const cap = s.settings.activeDays * ((cls && cls.dailyMax) || s.settings.hoursPerDay);
+            const used = s.assignments.filter((a) => a.classIds.includes(cid)).reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+            if (used + hours > cap) return ui.toast('Kapasite aşılıyor', `${cls.name} sınıfının haftalık kapasitesi ${cap} saat; ${used + hours} saat atanamaz.`, 'error');
+          }
+
+          store.add('assignments', { id: uid('asg'), classIds, lessonId, teacherId, roomId, weeklyHours: hours },
+            `Atama eklendi: ${classNames(classIds)} · ${lessonName(lessonId)}`);
+          close();
+          ui.toast('Atama oluşturuldu', `${classNames(classIds)} · ${lessonName(lessonId)}`, 'success');
+
+          if (teacherId) {
+            const t = store.teacher(teacherId);
+            const load = store.state.assignments.filter((a) => a.teacherId === teacherId).reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+            if (t && load > t.maxHours) ui.toast('Öğretmen yükü yüksek', `${t.name}: ${load} saat / sınır ${t.maxHours} saat.`, 'warn', 5000);
+          }
+        });
+      }
+    });
+  }
+
+  function bulkClassAssignForm() {
+    const s = store.state;
+    if (!s.classes.length || !s.lessons.length) return ui.toast('Önce tanımlar gerekli', 'En az bir sınıf ve ders olmalı.', 'warn');
+    let classId = assignUI.filter !== 'all' ? assignUI.filter : s.classes[0].id;
+    const rowsHtml = (cid) => s.lessons.map((l) => {
+      const exists = s.assignments.find((a) => a.lessonId === l.id && a.classIds.includes(cid));
+      const guess = s.teachers.find((t) => (t.branch || '').toLocaleLowerCase('tr').includes(l.name.toLocaleLowerCase('tr'))) || s.teachers[0];
+      return `<div class="bulk-row">
+        <label class="bulk-check"><input type="checkbox" data-lesson="${l.id}" ${exists ? 'disabled' : ''} />
+          <span class="bulk-dot" style="background:${lessonColor(l.id)}"></span>
+          <b>${esc(l.name)}</b>
+          ${exists ? `<span class="faint">zaten atanmış</span>` : ''}
+        </label>
+        <select class="select" data-teacher-for="${l.id}" ${exists ? 'disabled' : ''}>
+          <option value="">Öğretmen seç</option>
+          ${s.teachers.map((t) => `<option value="${t.id}" ${guess && guess.id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+        </select>
+        <input class="input" type="number" min="1" max="20" value="${l.weeklyHours}" data-hours-for="${l.id}" ${exists ? 'disabled' : ''} />
+      </div>`;
+    }).join('');
+    ui.modal({
+      title: 'Sınıfa Göre Ders Ata',
+      sub: 'Sınıf · Dersler · Öğretmenler',
+      width: '760px',
+      body: `<div class="form-grid">
+        <div class="field span-2"><label>Sınıf</label><select class="select" name="class">${s.classes.map((c) => `<option value="${c.id}" ${c.id === classId ? 'selected' : ''}>${esc(c.name)} · ${esc(c.level || '')}</option>`).join('')}</select></div>
+        <div class="field span-2"><label>Dersler</label><div class="bulk-assign" data-bulk>${rowsHtml(classId)}</div></div>
+        <div class="field span-2"><div class="form-note">İşaretlediğiniz her ders için seçilen sınıfa ayrı bir atama oluşturulur. Öğretmen ve haftalık saat satır bazında ayarlanır.</div></div>
+      </div>`,
+      foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Atamaları Kaydet</button>`,
+      onMount(wrap, close) {
+        const classSel = wrap.querySelector('[name="class"]');
+        classSel.addEventListener('change', () => {
+          classId = classSel.value;
+          wrap.querySelector('[data-bulk]').innerHTML = rowsHtml(classId);
+        });
+        wrap.querySelector('[data-save]').addEventListener('click', () => {
+          const cid = classSel.value;
+          const cls = store.klass(cid);
+          const picks = [...wrap.querySelectorAll('[data-lesson]')].filter((i) => i.checked && !i.disabled);
+          if (!picks.length) return ui.toast('Ders seçin', 'En az bir ders işaretleyin.', 'error');
+          const cap = s.settings.activeDays * ((cls && cls.dailyMax) || s.settings.hoursPerDay);
+          const used = s.assignments.filter((a) => a.classIds.includes(cid)).reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+          let addHours = 0;
+          const items = picks.map((i) => {
+            const lid = i.dataset.lesson;
+            const hrs = N.util.clamp(parseInt(wrap.querySelector(`[data-hours-for="${lid}"]`).value, 10) || 1, 1, 40);
+            addHours += hrs;
+            return { lid, hrs, tid: wrap.querySelector(`[data-teacher-for="${lid}"]`).value };
+          });
+          if (used + addHours > cap) return ui.toast('Kapasite aşılıyor', `${cls ? cls.name : ''} kapasitesi ${cap} saat; ${used + addHours} saat atanamaz.`, 'error');
+          items.forEach(({ lid, hrs, tid }) => store.add('assignments',
+            { id: uid('asg'), classIds: [cid], lessonId: lid, teacherId: tid, roomId: '', weeklyHours: hrs },
+            `Atama eklendi: ${cls ? cls.name : ''} · ${lessonName(lid)}`));
+          close();
+          ui.toast('Atamalar oluşturuldu', `${items.length} ders · ${cls ? cls.name : ''}`, 'success');
+        });
+      }
+    });
+  }
+
+  N.views.assignments = {
+    render() {
+      const s = store.state;
+      const list = s.assignments.filter((a) => assignUI.filter === 'all' || a.classIds.includes(assignUI.filter));
+      const total = list.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+      const rows = list.map((a) => `<tr>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${a.classIds.map((c) => `<span class="pill accent">${esc((store.klass(c) || {}).name || '?')}</span>`).join('')}</div></td>
+        <td><div class="cell-main"><span class="avatar" style="background:${lessonColor(a.lessonId)};color:#05060c;width:28px;height:28px;border-radius:8px">${esc(lessonShort(a.lessonId))}</span><div class="cell-title">${esc(lessonName(a.lessonId))}</div></div></td>
+        <td>${a.teacherId ? esc(teacherName(a.teacherId)) : '<span class="faint">atanmadı</span>'}</td>
+        <td>${a.roomId ? `<span class="pill"><span class="dot"></span>${esc(roomName(a.roomId))}</span>` : '<span class="faint">—</span>'}</td>
+        <td><b class="mono">${a.weeklyHours}</b> <span class="faint">saat</span></td>
+        <td><div class="row-actions">
+          <button class="btn-icon" data-edit="${a.id}" title="Düzenle">${icon('pencil')}</button>
+          <button class="btn-icon danger" data-del="${a.id}" title="Sil">${icon('trash')}</button>
+        </div></td>
+      </tr>`).join('');
+
+      const filterChips = `<div class="segmented">
+        <button class="${assignUI.filter === 'all' ? 'active' : ''}" data-filter-class="all">Tümü</button>
+        ${s.classes.map((c) => `<button class="${assignUI.filter === c.id ? 'active' : ''}" data-filter-class="${c.id}">${esc(c.name)}</button>`).join('')}
+      </div>`;
+
+      return `<section class="view" data-view="assignments">
+        ${head('Ders Atamaları', `<b>${s.assignments.length}</b> atama · <b>${total}</b> saat görüntüleniyor`,
+          `${filterChips}<button class="btn btn-ghost" data-bulk-new>${icon('cap')} Sınıfa Göre Ata</button><button class="btn btn-primary" data-new>${icon('plus')} Yeni Atama</button>`, 'Planlama')}
+        <div class="card">
+          ${list.length ? `<div class="table-wrap"><table class="data-table">
+            <thead><tr><th>Sınıf</th><th>Ders</th><th>Öğretmen</th><th>Derslik</th><th>Haftalık</th><th style="text-align:right">İşlem</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table></div>` : ui.empty({ ic: 'link', title: 'Bu görünümde atama yok', text: 'Yeni bir atama oluşturun ya da filtreyi değiştirin.', action: `<button class="btn btn-primary" data-new>${icon('plus')} Yeni Atama</button>` })}
+        </div>
+      </section>`;
+    },
+    bind(root) {
+      root.querySelectorAll('[data-new]').forEach((b) => b.addEventListener('click', assignmentForm));
+      root.querySelectorAll('[data-bulk-new]').forEach((b) => b.addEventListener('click', bulkClassAssignForm));
+      root.querySelectorAll('[data-filter-class]').forEach((b) => b.addEventListener('click', () => {
+        assignUI.filter = b.dataset.filterClass;
+        N.app.renderCurrent();
+      }));
+      root.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => editAssignment(b.dataset.edit)));
+      root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+        const a = store.assignment(b.dataset.del);
+        if (!a) return;
+        const plc = store.state.placements.filter((p) => p.assignmentId === a.id).length;
+        const ok = await ui.confirm({
+          title: 'Atama silinsin mi?',
+          html: `<b>${esc(classNames(a.classIds))} · ${esc(lessonName(a.lessonId))}</b> ataması ve bağlı <b>${plc} ders saati</b> yerleşimi silinecek.`
+        });
+        if (!ok) return;
+        store.mutate((st) => {
+          st.assignments = st.assignments.filter((x) => x.id !== a.id);
+          st.placements = st.placements.filter((p) => p.assignmentId !== a.id);
+          store.log(`Atama silindi: ${classNames(a.classIds)} · ${lessonName(a.lessonId)}`, 'trash');
+        });
+        ui.toast('Atama silindi', '', 'success');
+      }));
+    }
+  };
+
+  /* Manuel hücre girişi */
+  function commitManualPlacement({ cls, day, hour, lessonText, teacherText, roomId }) {
+    const lower = (v) => v.toLocaleLowerCase('tr');
+    const lesson = store.state.lessons.find((l) => lower(l.name) === lower(lessonText));
+    const teacher = teacherText ? store.state.teachers.find((t) => lower(t.name) === lower(teacherText)) : null;
+
+    // Geçici atama ile çakışma ön kontrolü
+    const temp = {
+      id: '__manual_tmp',
+      classIds: [cls.id],
+      lessonId: lesson ? lesson.id : '__manual_lesson',
+      teacherId: teacher ? teacher.id : '',
+      roomId,
+      weeklyHours: 1
+    };
+    const tempState = Object.assign({}, store.state, { assignments: store.state.assignments.concat([temp]) });
+    const reasons = N.plan.validate(tempState, temp.id, day, hour);
+    if (reasons.length) return { ok: false, reason: reasons[0] };
+
+    store.mutate((st) => {
+      let les = st.lessons.find((l) => lower(l.name) === lower(lessonText));
+      if (!les) {
+        les = {
+          id: uid('les'),
+          name: lessonText,
+          short: lessonText.slice(0, 3).toLocaleUpperCase('tr'),
+          weeklyHours: 1,
+          placement: 'normal',
+          maxPerDay: 2,
+          color: N.COLORS[st.lessons.length % N.COLORS.length]
+        };
+        st.lessons.push(les);
+      }
+      let tea = null;
+      if (teacherText) {
+        tea = st.teachers.find((t) => lower(t.name) === lower(teacherText));
+        if (!tea) {
+          tea = { id: uid('tea'), name: teacherText, branch: 'Genel', phone: '', maxHours: 24 };
+          st.teachers.push(tea);
+        }
+      }
+
+      let asg = st.assignments.find((a) => a.classIds.length === 1 && a.classIds[0] === cls.id && a.lessonId === les.id && (a.teacherId || '') === (tea ? tea.id : ''));
+      const placed = asg ? st.placements.filter((p) => p.assignmentId === asg.id).length : 0;
+      if (!asg) {
+        asg = { id: uid('asg'), classIds: [cls.id], lessonId: les.id, teacherId: tea ? tea.id : '', roomId, weeklyHours: 1 };
+        st.assignments.push(asg);
+      } else {
+        if (placed >= asg.weeklyHours) asg.weeklyHours = placed + 1;
+        if (roomId && !asg.roomId) asg.roomId = roomId;
+      }
+
+      st.placements.push({ id: uid('plc'), assignmentId: asg.id, day, hour });
+      store.log(`Manuel ders eklendi: ${les.name} · ${cls.name}`, 'calendar');
+    });
+
+    return { ok: true };
+  }
+
+  function openManualLesson(day, hour, cls) {
+    const s = store.state;
+    const dayName = s.settings.days[day] || ('Gün ' + (day + 1));
+    const lessonNames = s.lessons.map((l) => `<option value="${esc(l.name)}"></option>`).join('');
+    const teacherNames = s.teachers.map((t) => `<option value="${esc(t.name)}"></option>`).join('');
+    const armed = store.assignment(planUI.armed);
+    const qLes = armed ? store.lesson(armed.lessonId) : null;
+    const qTea = armed ? store.teacher(armed.teacherId) : null;
+    const qRoom = armed && armed.roomId ? armed.roomId : '';
+
+    ui.modal({
+      title: 'Manuel Ders Ekle',
+      sub: `${cls.name} · ${dayName} · ${hour + 1}. saat`,
+      body: `<div class="form-grid">
+        <div class="field span-2"><label>Ders</label>
+          <input class="input" name="lesson" list="manualLessons" value="${esc(qLes ? qLes.name : '')}" placeholder="Ders adı yazın ya da listeden seçin" autocomplete="off" />
+          <datalist id="manualLessons">${lessonNames}</datalist>
+        </div>
+        <div class="field span-2"><label>Öğretmen</label>
+          <input class="input" name="teacher" list="manualTeachers" value="${esc(qTea ? qTea.name : '')}" placeholder="Öğretmen seçin ya da yazın (boş bırakılabilir)" autocomplete="off" />
+          <datalist id="manualTeachers">${teacherNames}</datalist>
+        </div>
+        <div class="field"><label>Derslik</label>
+          <select class="select" name="room"><option value="">— Atanmadı —</option>${s.rooms.map((r) => `<option value="${r.id}" ${qRoom === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
+        </div>
+        <div class="field"><label>Ders Rengi</label>
+          <div class="form-note" style="padding-top:10px">Yeni bir ders adı yazarsanız otomatik renk atanır.</div>
+        </div>
+      </div>
+      <div class="form-note" style="margin-top:14px">Listede olmayan bir <b>ders</b> veya <b>öğretmen</b> adı yazarsanız tanımlara otomatik eklenir. Kaydederken çakışma denetlenir.</div>`,
+      foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Dersi Yerleştir</button>`,
+      onMount(wrap, close) {
+        const lessonInput = wrap.querySelector('[name="lesson"]');
+        const teacherInput = wrap.querySelector('[name="teacher"]');
+        const roomSelect = wrap.querySelector('[name="room"]');
+
+        lessonInput.addEventListener('change', () => {
+          const lesson = store.state.lessons.find((l) => l.name.toLocaleLowerCase('tr') === lessonInput.value.trim().toLocaleLowerCase('tr'));
+          if (!lesson) return;
+          const asg = store.state.assignments.find((a) => a.classIds.length === 1 && a.classIds[0] === cls.id && a.lessonId === lesson.id);
+          if (asg) {
+            const t = store.teacher(asg.teacherId);
+            if (t) teacherInput.value = t.name;
+            if (asg.roomId) roomSelect.value = asg.roomId;
+          }
+        });
+
+        wrap.querySelector('[data-save]').addEventListener('click', () => {
+          const lessonText = lessonInput.value.trim();
+          if (!lessonText) return ui.toast('Ders adı gerekli', 'Bir ders yazın ya da seçin.', 'error');
+          const res = commitManualPlacement({
+            cls,
+            day,
+            hour,
+            lessonText,
+            teacherText: teacherInput.value.trim(),
+            roomId: roomSelect.value
+          });
+          if (!res.ok) return ui.toast('Yerleştirilemedi', res.reason, 'error');
+          close();
+          ui.toast('Ders yerleştirildi', `${cls.name} · ${dayName} · ${hour + 1}. saat`, 'success');
+        });
+      }
+    });
+  }
+
+  function tryPlaceAssignment(a, day, hour, cell) {
+    if (!a) return;
+    const done = store.state.placements.filter((p) => p.assignmentId === a.id).length;
+    if (done >= (Number(a.weeklyHours) || 0)) return ui.toast('Bu dersin saati doldu', '', 'warn');
+    const minutes = planUI.birebirMinutes || null;
+    const reasons = N.plan.validate(store.state, a.id, day, hour, [], minutes);
+    if (reasons.length) {
+      if (cell) {
+        cell.classList.add('shake');
+        setTimeout(() => cell.classList.remove('shake'), 450);
+      }
+      return ui.toast('Yerleştirilemedi', reasons[0], 'error');
+    }
+    store.mutate((s) => {
+      s.placements.push(Object.assign({ id: uid('plc'), assignmentId: a.id, day, hour }, minutes ? { minutes } : {}));
+      store.log(`${lessonName(a.lessonId)} yerleştirildi`, 'calendar');
+    });
+  }
+
+  function editAssignment(id) {
+    const a = store.assignment(id);
+    if (!a) return;
+    const s = store.state;
+    const selected = new Set(a.classIds);
+    ui.modal({
+      title: 'Atamayı Düzenle',
+      sub: `${classNames(a.classIds)} · ${lessonName(a.lessonId)}`,
+      body: `<div class="form-grid">
+        <div class="field span-2"><label>Sınıflar</label>
+          <div class="choice-row" data-classes>${s.classes.map((c) => `<button type="button" class="choice ${selected.has(c.id) ? 'active' : ''}" data-class="${c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('')}</div>
+        </div>
+        <div class="field"><label>Ders</label><select class="select" name="lesson">${s.lessons.map((l) => `<option value="${l.id}" ${l.id === a.lessonId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Haftalık Saat</label><input class="input" type="number" name="weeklyHours" min="1" max="40" value="${a.weeklyHours}" /></div>
+        <div class="field"><label>Öğretmen</label><select class="select" name="teacher"><option value="">— Atanmadı —</option>${s.teachers.map((t) => `<option value="${t.id}" ${t.id === a.teacherId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Derslik</label><select class="select" name="room"><option value="">— Atanmadı —</option>${s.rooms.map((r) => `<option value="${r.id}" ${r.id === a.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+      </div>`,
+      foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Güncelle</button>`,
+      onMount(wrap, close) {
+        wrap.querySelectorAll('[data-class]').forEach((b) => b.addEventListener('click', () => {
+          const cid = b.dataset.class;
+          if (selected.has(cid)) { selected.delete(cid); b.classList.remove('active'); }
+          else { selected.add(cid); b.classList.add('active'); }
+        }));
+        wrap.querySelector('[data-save]').addEventListener('click', () => {
+          if (!selected.size) return ui.toast('Sınıf seçin', '', 'error');
+          const payload = {
+            classIds: [...selected],
+            lessonId: wrap.querySelector('[name="lesson"]').value,
+            teacherId: wrap.querySelector('[name="teacher"]').value,
+            roomId: wrap.querySelector('[name="room"]').value,
+            weeklyHours: N.util.clamp(parseInt(wrap.querySelector('[name="weeklyHours"]').value, 10) || 1, 1, 40)
+          };
+          store.patch('assignments', a.id, payload, `Atama güncellendi: ${classNames(payload.classIds)} · ${lessonName(payload.lessonId)}`);
+          close();
+          ui.toast('Atama güncellendi', '', 'success');
+        });
+      }
+    });
+  }
+
+  /* =====================================================
+     PROGRAM
+     ===================================================== */
+  const planUI = { mode: 'class', selected: { class: null, teacher: null, room: null }, teacherPick: null, armed: null, availEdit: false, collapsed: { pool: false, missing: false }, sideHidden: false, viewWeek: null, birebirMinutes: null };
+
+  const normTr = (v) => String(v == null ? '' : v).trim().toLowerCase()
+    .replace(/ı/g, 'i').replace(/İ/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/\s+/g, '');
+
+  /* Birebir kaydını uygulama verisiyle eşleştir: öğrenci → sınıf, ders → atama */
+  function matchOto(rawName, rawLesson, mins, session) {
+    const s = store.state;
+    const std = (s.students || []).find((x) => normTr(x.name) === normTr(rawName))
+      || (s.students || []).find((x) => normTr(x.name).startsWith(normTr(rawName)) || normTr(rawName).startsWith(normTr(x.name)));
+    if (!std) return ui.toast('Öğrenci eşleşmedi', `${rawName} öğrenci listesinde yok.`, 'warn');
+    if (!std.classId) return ui.toast('Öğrencinin sınıfı yok', std.name, 'warn');
+    const les = s.lessons.find((l) => normTr(l.name) === normTr(rawLesson))
+      || s.lessons.find((l) => normTr(l.name).startsWith(normTr(rawLesson)) || normTr(rawLesson).startsWith(normTr(l.name)));
+    if (!les) return ui.toast('Ders eşleşmedi', rawLesson, 'warn');
+    let asg = s.assignments.find((a) => a.lessonId === les.id && a.classIds.includes(std.classId));
+    if (!asg) {
+      const t = s.teachers.find((x) => normTr(x.branch || '').includes(normTr(les.name))) || s.teachers[0];
+      store.add('assignments', { id: uid('asg'), classIds: [std.classId], lessonId: les.id, teacherId: t ? t.id : '', roomId: '', weeklyHours: Math.max(1, Math.round((mins || 60) / 60)) },
+        `Birebir eşleşmesinden atama: ${std.name} · ${les.name}`);
+      asg = s.assignments[s.assignments.length - 1];
+    }
+    planUI.mode = 'class';
+    planUI.selected.class = std.classId;
+    const done = s.placements.filter((p) => p.assignmentId === asg.id).length;
+    const rem = (Number(asg.weeklyHours) || 0) - done;
+    planUI.teacherPick = asg.teacherId || planUI.teacherPick;
+    if (rem <= 0) {
+      planUI.armed = null;
+      planUI.birebirMinutes = null;
+      N.app.renderCurrent();
+      return ui.toast('Dersin saatleri tamam', `${std.name} · ${les.name} için haftalık saati Atamalar'dan artırın`, 'info');
+    }
+    planUI.armed = asg.id;
+    planUI.birebirMinutes = session && session > 0 && session < 60 ? session : null;
+    N.app.renderCurrent();
+    ui.toast('Ders seçildi', `${std.name} · ${les.name}${planUI.birebirMinutes ? ' · ' + planUI.birebirMinutes + ' dk' : ''} · yeşil hücreye tıklayın`, 'success');
+  }
+
+  function entityList(mode) {
+    if (mode === 'class') return store.state.classes;
+    if (mode === 'teacher') return store.state.teachers;
+    return store.state.rooms;
+  }
+  function selectedEntity() {
+    const list = entityList(planUI.mode);
+    if (!list.length) return null;
+    let id = planUI.selected[planUI.mode];
+    if (!id || !list.some((x) => x.id === id)) { id = list[0].id; planUI.selected[planUI.mode] = id; }
+    return list.find((x) => x.id === id) || null;
+  }
+  function placementsFor(mode, entityId, source) {
+    return (source || store.state.placements).filter((p) => {
+      const a = store.assignment(p.assignmentId);
+      if (!a) return false;
+      if (mode === 'class') return a.classIds.includes(entityId);
+      if (mode === 'teacher') return a.teacherId === entityId;
+      return a.roomId === entityId;
+    });
+  }
+
+  /* ---------------- Program yönetimi (Progmatic · PROGRAMLAR) ---------------- */
+  function programById(id) { return (store.state.programs || []).find((p) => p.id === id); }
+  function progDate(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+  }
+  function nextProgramName() {
+    const n = (store.state.programs || []).length;
+    return n ? `Program ${n + 1}` : 'İlk Program';
+  }
+
+  function openNewProgram(onDone) {
+    const s = store.state;
+    const hasPlacements = s.placements.length > 0;
+    const orphan = hasPlacements && !s.activeProgramId; // hiçbir programa kayıtlı değil
+    ui.modal({
+      title: 'Yeni Program',
+      sub: 'Ad, grup ve tarih aralığı tanımlayın',
+      body: `<div class="form-grid">
+          <label class="field span-2"><span>Program Adı</span><input class="input" data-f="name" placeholder="Örn. 2025-2026 1. Dönem" value="${esc(nextProgramName())}"></label>
+          <label class="field"><span>Grup</span><input class="input" data-f="group" placeholder="İsteğe bağlı"></label>
+          <label class="field"><span>Gün Sayısı</span><input class="input" data-f="days" type="number" min="1" max="7" value="${s.settings.activeDays}"></label>
+          <label class="field"><span>Başlangıç Tarihi</span><input class="input" data-f="start" type="date"></label>
+          <label class="field"><span>Bitiş Tarihi</span><input class="input" data-f="end" type="date"></label>
+        </div>
+        ${hasPlacements ? `<label class="plan-opt" style="margin-top:6px">
+          <span><b>Mevcut yerleşimler bu programla başlasın</b><small>${orphan
+            ? 'Bu yerleşimler hiçbir programa kayıtlı değil; işareti kaldırırsanız yeni program boş açılır ve yerleşimler silinir.'
+            : 'Açık program kendi adına kaydedilir; yeni program mevcut planın kopyasıyla açılır.'}</small></span>
+          <span class="switch"><input type="checkbox" data-f="keep" ${orphan ? 'checked' : ''}><span></span></span>
+        </label>` : ''}`,
+      foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-create>${icon('check')} Oluştur</button>`,
+      onMount(wrap, close) {
+        wrap.querySelector('[data-create]').addEventListener('click', async () => {
+          const g = (k) => wrap.querySelector(`[data-f="${k}"]`);
+          const name = (g('name').value || '').trim() || nextProgramName();
+          const keep = g('keep') ? !!g('keep').checked : false;
+          if (!keep && orphan) {
+            const ok = await ui.confirm({
+              title: 'Yerleşimler silinecek mi?',
+              html: `Çalışma alanındaki <b>${s.placements.length} ders saati</b> hiçbir programa kayıtlı değil. Yeni program boş başlatılırsa bu yerleşimler silinir.`,
+              confirmText: 'Boş başlat'
+            });
+            if (!ok) return;
+          }
+          store.syncActiveProgram();
+          const id = uid('prg');
+          const days = N.util.clamp(parseInt(g('days').value, 10) || s.settings.activeDays, 1, 7);
+          store.mutate((st) => {
+            st.programs.push({
+              id, name,
+              group: (g('group').value || '').trim(),
+              days,
+              startDate: g('start').value || '',
+              endDate: g('end').value || '',
+              placements: keep ? JSON.parse(JSON.stringify(st.placements)) : [],
+              updatedAt: Date.now()
+            });
+            st.activeProgramId = id;
+            if (!keep) st.placements = [];
+            store.log(`"${name}" programı oluşturuldu`, 'layers');
+          });
+          close();
+          ui.toast('Program oluşturuldu', name, 'success');
+          if (onDone) onDone();
+        });
+      }
+    });
+  }
+
+  function openPrograms() {
+    // Varsa açık pencereleri kapat (üst üste açılmasın)
+    document.querySelectorAll('#modal-root .modal-backdrop').forEach((m) => m.remove());
+    const s = store.state;
+    const renderList = () => {
+      const list = store.state.programs || [];
+      if (!list.length) {
+        return ui.empty({
+          ic: 'layers', title: 'Kayıtlı program yok',
+          text: 'Yeni Program ile planınızı isimlendirip saklayın; başka bir alternatif de aynı listede tutulur.',
+          action: `<button class="btn btn-primary" data-prog-new>${icon('plus')} Yeni Program</button>`
+        });
+      }
+      const activeId = store.state.activeProgramId;
+      return `<div class="prog-list">${list.map((p) => `
+        <div class="prog-row ${p.id === activeId ? 'active' : ''}">
+          <div class="prog-info">
+            <b>${esc(p.name)}</b>
+            <small>${p.group ? esc(p.group) + ' · ' : ''}${(p.placements || []).length} ders saati${p.startDate ? ` · ${esc(p.startDate)}${p.endDate ? ' – ' + esc(p.endDate) : ''}` : ''} · ${progDate(p.updatedAt)}</small>
+          </div>
+          ${p.id === activeId ? `<span class="chip live">${icon('check')} Açık</span>` : ''}
+          <div class="prog-actions">
+            ${p.id !== activeId ? `<button class="btn btn-ghost btn-sm" data-prog-open="${p.id}">${icon('eye')} Aç</button>` : ''}
+            <button class="btn btn-ghost btn-sm" data-prog-copy="${p.id}">${icon('save')} Kopyala</button>
+            <button class="btn btn-ghost btn-sm danger" data-prog-del="${p.id}">${icon('trash')} Sil</button>
+          </div>
+        </div>`).join('')}</div>`;
+    };
+
+    ui.modal({
+      title: 'Programlar',
+      sub: store.state.activeProgramId
+        ? `Açık program: ${(programById(store.state.activeProgramId) || {}).name || ''} · ${s.programs.length} kayıt`
+        : `Çalışma alanı (adsız) · ${s.programs.length} kayıt`,
+      body: `<div id="progList">${renderList()}</div>
+        <div class="form-note" style="margin-top:12px">Açık program değiştiğinde mevcut yerleşimler önce kendi programına kaydedilir; hiçbir plan kaybolmaz.</div>`,
+      foot: `<button class="btn btn-ghost" data-close>Kapat</button><button class="btn btn-primary" data-prog-new>${icon('plus')} Yeni Program</button>`,
+      onMount(wrap, close) {
+        const refresh = () => {
+          const box = document.getElementById('progList');
+          if (box) box.innerHTML = renderList();
+        };
+        wrap.addEventListener('click', async (e) => {
+          const openBtn = e.target.closest('[data-prog-open]');
+          const copyBtn = e.target.closest('[data-prog-copy]');
+          const delBtn = e.target.closest('[data-prog-del]');
+          const newBtn = e.target.closest('[data-prog-new]');
+          if (newBtn) { close(); openNewProgram(() => openPrograms()); return; }
+
+          if (openBtn) {
+            const p = programById(openBtn.dataset.progOpen);
+            if (!p) return;
+            store.syncActiveProgram(); // açık programı önce kendi adına yaz
+            store.mutate((st) => {
+              st.placements = JSON.parse(JSON.stringify(p.placements || []));
+              st.activeProgramId = p.id;
+              store.log(`"${p.name}" programı açıldı`, 'layers');
+            });
+            close();
+            ui.toast('Program açıldı', p.name, 'success');
+            return;
+          }
+
+          if (copyBtn) {
+            const p = programById(copyBtn.dataset.progCopy);
+            if (!p) return;
+            store.syncActiveProgram();
+            store.mutate((st) => {
+              const src = programById(p.id) || p;
+              st.programs.push(Object.assign({}, JSON.parse(JSON.stringify(src)), {
+                id: uid('prg'),
+                name: src.name + ' (Kopya)',
+                updatedAt: Date.now()
+              }));
+              store.log(`"${src.name}" programı kopyalandı`, 'save');
+            });
+            refresh();
+            ui.toast('Program kopyalandı', '', 'success');
+            return;
+          }
+
+          if (delBtn) {
+            const p = programById(delBtn.dataset.progDel);
+            if (!p) return;
+            const wasActive = store.state.activeProgramId === p.id;
+            const ok = await ui.confirm({
+              title: 'Program silinsin mi?',
+              html: `<b>${esc(p.name)}</b> (${(p.placements || []).length} ders saati) kalıcı olarak silinecek.${wasActive ? '<br><br>Açık program siliniyor; çalışma alanındaki yerleşimler korunur ama programa kayıtlı olmaz.' : ''}`,
+              confirmText: 'Sil'
+            });
+            if (!ok) return;
+            store.mutate((st) => {
+              st.programs = st.programs.filter((x) => x.id !== p.id);
+              if (st.activeProgramId === p.id) st.activeProgramId = null;
+              store.log(`"${p.name}" programı silindi`, 'trash');
+            });
+            refresh();
+            ui.toast('Program silindi', '', 'success');
+          }
+        });
+      }
+    });
+  }
+
+  N.programs = { open: openPrograms, openNew: openNewProgram };
+  N.print = { open: openPrintDialog, fit: (area) => fitSheetPrint(area) };
+
+  /* ---------- WhatsApp gönderim paneli ---------- */
+  function openWhatsAppPanel() {
+    const s = store.state;
+    const otoGroups = (s.otoSheet && s.otoSheet.lessonGroups) || [];
+    ui.modal({
+      title: 'WhatsApp Gönderim',
+      sub: 'PDF hazırla · WhatsApp Web ile gönder',
+      width: '720px',
+      body: `<div class="wa-panel">
+        <div class="wa-bar">
+          <button class="btn btn-ghost btn-sm" data-wa-toggle>${icon('table')} WhatsApp Web'i Aç</button>
+          <span class="faint" style="font-size:10.5px">PDF, İndirilenler klasörüne kaydedilir; dosyayı WhatsApp'tan gönderin.</span>
+        </div>
+        <div class="wa-sec">
+          <div class="wa-sec-title">${icon('users')} Öğretmen Programları</div>
+          ${s.teachers.map((t) => `<div class="wa-row"><b>${esc(t.name)}</b><small>${esc(t.branch || '')}</small><input class="input wa-phone" data-phone-key="teacher:${t.id}" value="${esc(t.phone || '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="teacher" data-id="${t.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="teacher" data-id="${t.id}">${icon('upload')} Gönder</button></div>`).join('')}
+        </div>
+        <div class="wa-sec">
+          <div class="wa-sec-title">${icon('cap')} Sınıf Programları</div>
+          ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${esc(c.level || '')}</small><input class="input wa-phone" data-phone-key="class:${c.id}" value="" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="class" data-id="${c.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="class" data-id="${c.id}">${icon('upload')} Gönder</button></div>`).join('')}
+        </div>
+        <div class="wa-sec">
+          <div class="wa-sec-title">${icon('link')} Birebir Kartları</div>
+          ${otoGroups.length ? otoGroups.slice(0, 8).map((lg) => lg.students.slice(0, 5).map((st) => {
+            const std = (s.students || []).find((x) => normTr(x.name) === normTr(st.name));
+            const key = `oto:${st.name}|${lg.lesson}`;
+            return `<div class="wa-row"><b>${esc(st.name)}</b><small>${esc(lg.lesson)} · ${st.minutes} dk</small><input class="input wa-phone" data-phone-key="${esc(key)}" value="${esc(std ? std.phone || '' : '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-oto data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-oto-send data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('upload')} Gönder</button></div>`;
+          }).join('')).join('') : '<div class="panel-sub">Birebir verisi yok. Tanımlar → Birebir Listesi\'nden Google Sheet çekin.</div>'}
+        </div>
+      </div>`,
+      foot: `<button class="btn btn-ghost" data-close>Kapat</button>`,
+      async onMount(wrap) {
+        const wb = wrap.querySelector('[data-wa-toggle]');
+        const setState = (open) => {
+          wb.dataset.open = open ? '1' : '0';
+          wb.innerHTML = open ? `${icon('x')} WhatsApp Web'i Kapat` : `${icon('table')} WhatsApp Web'i Aç`;
+          store.mutate((st) => { st.settings.waOpen = open; }, { silent: true });
+        };
+        wb.addEventListener('click', async () => {
+          if (!(window.noctis && window.noctis.toggleWhatsApp)) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
+          const open = wb.dataset.open === '1';
+          setState(await window.noctis.toggleWhatsApp(!open));
+        });
+        wrap.querySelectorAll('[data-wa-pdf]').forEach((b) => b.addEventListener('click', async () => {
+          if (!(window.noctis && window.noctis.exportPdf)) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
+          const type = b.dataset.waPdf;
+          const ent = type === 'teacher' ? store.teacher(b.dataset.id) : store.klass(b.dataset.id);
+          if (!ent) return;
+          b.disabled = true;
+          const res = await window.noctis.exportPdf({ html: paperSchedule(type, ent), landscape: false, filename: `${type === 'teacher' ? 'ogretmen' : 'sinif'}-${normTr(ent.name)}.pdf` });
+          b.disabled = false;
+          pdfDone(res, 'PDF hazır');
+        }));
+        wrap.querySelectorAll('[data-wa-oto]').forEach((b) => b.addEventListener('click', async () => {
+          if (!(window.noctis && window.noctis.exportPdf) || !N.oto) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
+          b.disabled = true;
+          const res = await window.noctis.exportPdf({ html: N.oto.cards(b.dataset.name, b.dataset.lesson), landscape: false, filename: `birebir-${normTr(b.dataset.name).slice(0, 24)}-${normTr(b.dataset.lesson)}.pdf` });
+          b.disabled = false;
+          pdfDone(res, 'Birebir kartı hazır');
+        }));
+
+        /* ---- Numaraya otomatik gönder ---- */
+        const phoneOf = (key) => {
+          const inp = Array.from(wrap.querySelectorAll('[data-phone-key]')).find((x) => x.dataset.phoneKey === key);
+          return inp ? inp.value.trim() : '';
+        };
+        const sendPdf = async (key, html, filename, caption) => {
+          if (!(window.noctis && window.noctis.exportPdf)) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
+          const gen = await window.noctis.exportPdf({ html, landscape: false, filename });
+          if (!gen || !gen.ok) return pdfDone(gen);
+          try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
+          const token = store.state.settings.waToken;
+          const phoneId = store.state.settings.waPhoneId;
+          const phone = phoneOf(key);
+          if (!token || !phoneId) {
+            if (phone && window.noctis.sendWhatsAppWeb) {
+              const res = await window.noctis.sendWhatsAppWeb({ phone, file: gen.file });
+              if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
+              return ui.toast('Otomatik gönderilemedi', ((res && res.error) || '') + ' · PDF hazır: ' + gen.file, 'warn', 9000);
+            }
+            return ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + gen.file, 'warn', 7000);
+          }
+          if (!phone) return ui.toast('Telefon numarası girin', 'PDF hazır: ' + gen.file, 'warn', 6000);
+          if (!window.noctis.sendWhatsAppPdf) return ui.toast('Gönderim yalnızca masaüstü uygulamada', '', 'warn');
+          const res = await window.noctis.sendWhatsAppPdf({ to: phone, file: gen.file, caption, token, phoneId });
+          if (res && res.ok) ui.toast('WhatsApp ile gönderildi', phone, 'success');
+          else ui.toast('Gönderilemedi', (res && res.error) || '', 'error', 7000);
+        };
+        wrap.querySelectorAll('[data-wa-send]').forEach((b) => b.addEventListener('click', () => {
+          const type = b.dataset.waSend;
+          const ent = type === 'teacher' ? store.teacher(b.dataset.id) : store.klass(b.dataset.id);
+          if (!ent) return;
+          sendPdf(type + ':' + b.dataset.id, paperSchedule(type, ent), `${type === 'teacher' ? 'ogretmen' : 'sinif'}-${normTr(ent.name)}.pdf`, `${ent.name} ders programı`);
+        }));
+        wrap.querySelectorAll('[data-wa-oto-send]').forEach((b) => b.addEventListener('click', () => {
+          if (!N.oto) return;
+          const key = 'oto:' + b.dataset.name + '|' + b.dataset.lesson;
+          sendPdf(key, N.oto.cards(b.dataset.name, b.dataset.lesson), `birebir-${normTr(b.dataset.name).slice(0, 24)}-${normTr(b.dataset.lesson)}.pdf`, `${b.dataset.name} · ${b.dataset.lesson} birebir kartı`);
+        }));
+      }
+    });
+  }
+  N.wa = { open: openWhatsAppPanel };
+
+  /* PDF hazır olunca dosya yolunu panoya kopyala */
+  async function pdfDone(res, label) {
+    if (res && res.ok) {
+      try { await navigator.clipboard.writeText(res.file); } catch { /* yoksay */ }
+      ui.toast(label || 'PDF hazır', res.file + ' · dosya yolu kopyalandı', 'success');
+    } else {
+      ui.toast('PDF oluşturulamadı', (res && res.error) || '', 'error');
+    }
+  }
+
+  /* ---------- Programı Değişenler (Progmatic · TCHANGEFORM) ---------- */
+  function openDiffView() {
+    const d = N.plan.lastDiff;
+    if (!d) return ui.toast('Değişiklik kaydı yok', 'Önce Otomatik Planla çalıştırın.', 'info');
+    const section = (title, list) => (list.length ? `
+      <div class="plan-section-title">${title}</div>
+      <div class="diff-list">${list.map((r) => `
+        <div class="diff-row">
+          <div class="diff-info"><b>${esc(r.name)}</b><small>${r.before} → ${r.after} saat</small></div>
+          <div class="diff-chips">
+            ${r.added ? `<span class="diff-chip add">+${r.added} eklendi</span>` : ''}
+            ${r.removed ? `<span class="diff-chip del">−${r.removed} kaldırıldı</span>` : ''}
+            <span class="diff-delta ${r.after > r.before ? 'up' : r.after < r.before ? 'down' : 'flat'}">${r.after - r.before > 0 ? '+' : ''}${r.after - r.before}</span>
+          </div>
+        </div>`).join('')}</div>` : '');
+    const empty = !d.teacher.length && !d.class.length && !d.room.length;
+    ui.modal({
+      title: 'Programı Değişenler',
+      sub: 'Önceki ve sonraki programın karşılaştırması',
+      body: `<div class="diff-summary">
+          <div class="diff-stat"><b>${d.kept}</b><span>korundu</span></div>
+          <div class="diff-stat add"><b>+${d.added}</b><span>eklendi</span></div>
+          <div class="diff-stat del"><b>−${d.removed}</b><span>kaldırıldı</span></div>
+        </div>
+        ${section('Öğretmenler', d.teacher)}
+        ${section('Sınıflar', d.class)}
+        ${section('Derslikler', d.room)}
+        ${empty ? `<div class="form-note" style="margin-top:12px">Program değişmedi — tüm yerleşimler aynı kaldı.</div>` : ''}
+        <div class="form-note" style="margin-top:12px">Karşılaştırma son <b>Otomatik Planla</b> çalıştırmasıyla üretilen plana göredir. Sonuçtan memnun kalmazsanız programı yeniden planlayabilirsiniz.</div>`,
+      foot: `<button class="btn btn-primary" data-close>Tamam</button>`
+    });
+  }
+
+  N.views.program = {
+    render() {
+      const s = store.state;
+      const days = s.settings.days.slice(0, s.settings.activeDays);
+      const hours = s.settings.hoursPerDay;
+      const list = entityList(planUI.mode);
+      const entity = selectedEntity();
+
+      if (!s.classes.length) {
+        return `<section class="view" data-view="program">${head('Ders Programı', 'Haftalık yerleşim tahtası', '', 'Planlama')}
+          <div class="card">${ui.empty({ ic: 'calendar', title: 'Program için sınıf gerekli', text: 'Önce Sınıflar bölümünden en az bir şube ekleyin.', action: `<button class="btn btn-primary" data-nav="classes">${icon('plus')} Sınıflara Git</button>` })}</div>
+        </section>`;
+      }
+
+      /* --- Hafta gezinme / geçmiş program --- */
+      const currentWeekKey = N.util.weekKey(new Date());
+      const history = (s.weekHistory || []).slice().sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+      const weekKeys = [...new Set([...history.map((h) => h.weekStart), currentWeekKey])].sort();
+      if (planUI.viewWeek && !weekKeys.includes(planUI.viewWeek)) planUI.viewWeek = null;
+      const viewingWeek = planUI.viewWeek || currentWeekKey;
+      const isPast = viewingWeek !== currentWeekKey;
+      const snap = isPast ? history.find((h) => h.weekStart === viewingWeek) : null;
+      const srcPlacements = snap ? (snap.placements || []) : s.placements;
+      const weekMonday = new Date(viewingWeek + 'T00:00:00');
+      const wi = weekKeys.indexOf(viewingWeek);
+      const prevWeek = wi > 0 ? weekKeys[wi - 1] : null;
+      const nextWeek = wi < weekKeys.length - 1 ? weekKeys[wi + 1] : null;
+      const conflicts = isPast ? new Set() : N.plan.conflicts(s);
+
+      const placements = entity ? placementsFor(planUI.mode, entity.id, srcPlacements) : [];
+      const sched = N.schedule.day(s.settings);
+
+      /* Ortak öğretmen seçimi (Ders Havuzu + Eksik Saatler aynı seçimi kullanır) */
+      const pickedTeacherId = planUI.mode === 'teacher'
+        ? (entity ? entity.id : null)
+        : (planUI.teacherPick && s.teachers.some((t) => t.id === planUI.teacherPick) ? planUI.teacherPick : (s.teachers[0] ? s.teachers[0].id : null));
+      if (planUI.mode === 'class') planUI.teacherPick = pickedTeacherId;
+      const teacherCardsHtml = (activeId) => `<div class="lux-tcards">${s.teachers.map((t) => {
+        const rem = s.assignments.filter((a) => a.teacherId === t.id)
+          .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length), 0);
+        return `<button type="button" class="lux-tcard ${t.id === activeId ? 'active' : ''}" data-pick-teacher="${t.id}" title="${esc(t.name)}${t.branch ? ' · ' + esc(t.branch) : ''}">
+          ${ui.avatar(t.name, N.gradFor(t.name))}
+          <span class="lux-tcard-body"><b>${esc(t.name)}</b><small>${esc(t.branch || 'Öğretmen')}</small></span>
+          <span class="lux-tcard-count ${rem ? '' : 'zero'}" title="Yerleşmeyen ders saati">${rem}</span>
+        </button>`;
+      }).join('')}</div>`;
+
+      /* Otomatik arma: grid'den ÖNCE hesapla ki hücre durumları doğru yansısın */
+      if (!isPast && entity && pickedTeacherId && (planUI.mode === 'class' || planUI.mode === 'teacher')) {
+        const pool0 = s.assignments.filter((a) => a.teacherId === pickedTeacherId && (planUI.mode !== 'class' || a.classIds.includes(entity.id)));
+        const avail0 = pool0.filter((a) => Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length) > 0);
+        if (!avail0.some((a) => a.id === planUI.armed)) { planUI.armed = avail0[0] ? avail0[0].id : null; planUI.birebirMinutes = null; }
+      }
+
+      let grid = `<div class="timetable" style="grid-template-columns:64px repeat(${days.length}, minmax(0,1fr))">`;
+      grid += `<div></div>` + days.map((d, di) => `<div class="tt-head"><b>${esc(d)}</b><span class="tt-head-date">${N.util.fmtDate(N.util.addDays(weekMonday, di))}</span></div>`).join('');
+      for (const slot of sched.flow) {
+        if (slot.kind === 'lunch') {
+          grid += `<div class="tt-time tt-lunch"><b>${icon('clock')}</b><span>öğle</span></div>`;
+          grid += `<div class="tt-lunch-row" style="grid-column:span ${days.length}"><b>${icon('clock')} Öğle Arası</b><span>${N.schedule.fmt(slot.start)} – ${N.schedule.fmt(slot.end)} · ${slot.end - slot.start} dk</span></div>`;
+          continue;
+        }
+        if (slot.kind === 'evening') {
+          grid += `<div class="tt-time tt-evening"><b>${icon('moon')}</b><span>akşam</span></div>`;
+          grid += `<div class="tt-evening-row" style="grid-column:span ${days.length}"><b>${icon('moon')} Akşam Arası</b><span>${N.schedule.fmt(slot.start)} – ${N.schedule.fmt(slot.end)} · ${slot.end - slot.start} dk</span></div>`;
+          continue;
+        }
+        if (slot.kind === 'break') continue;
+        const h = slot.hour;
+        grid += `<div class="tt-time" title="${N.schedule.fmt(slot.start)} – ${N.schedule.fmt(slot.end)}"><b>${h + 1}</b><span>${N.schedule.fmt(slot.start)}</span></div>`;
+        for (let d = 0; d < days.length; d++) {
+          const cellPlacements = entity ? placements.filter((p) => p.day === d && p.hour === h) : [];
+          const cellConflict = cellPlacements.some((p) => conflicts.has(p.id));
+          const isBlocked = planUI.mode === 'teacher' && entity && !cellPlacements.length && (entity.unavailable || []).includes(d + '-' + h);
+          const gd = s.settings.guidance;
+          const isGuidance = planUI.mode === 'class' && !!entity && !cellPlacements.length && !isBlocked
+            && gd && gd.enabled && d === Number(gd.day) && h === Number(gd.hour);
+          const chips = cellPlacements.map((p) => {
+            const a = store.assignment(p.assignmentId);
+            const color = lessonColor(a.lessonId);
+            const room = a.roomId ? store.room(a.roomId) : null;
+            /* Öğretmen görünümünde sınıf üstte belirgin, ders adı altta küçük */
+            const mainText = planUI.mode === 'teacher' ? classNames(a.classIds) : lessonName(a.lessonId);
+            const subParts = planUI.mode === 'teacher'
+              ? [lessonName(a.lessonId)]
+              : planUI.mode === 'class'
+                ? [teacherName(a.teacherId)]
+                : [teacherName(a.teacherId), classNames(a.classIds)];
+            let sub = subParts.filter(Boolean).join(' · ');
+            if (room && planUI.mode !== 'room') sub += (sub ? ' / ' : '') + room.name;
+            if (p.minutes) sub += (sub ? ' · ' : '') + p.minutes + ' dk';
+            const roster = a.classIds.reduce((m, cid) => m + (store.state.students || []).filter((x) => x.classId === cid).length, 0);
+            const over = !!(room && roster > room.capacity);
+            const warnTitle = over ? `${roster} öğrenci · ${room.name} ${room.capacity} kişilik` : '';
+            return `<div class="lesson-chip ${over ? 'warn' : ''} ${p.locked ? 'locked' : ''}" draggable="${!isPast && !p.locked ? 'true' : 'false'}" data-chip="${p.id}" style="--lc:${color}" ${warnTitle ? `title="${esc(warnTitle)}"` : ''}>
+              <b>${esc(mainText)}${over ? `<span class="chip-alert">${icon('alert')}</span>` : ''}</b><small>${esc(sub)}${over ? ' · kapasite!' : ''}</small>
+              ${isPast ? '' : `<button class="chip-lock" data-lock="${p.id}" title="${p.locked ? 'Kilidi aç' : 'Kilitle'}">${icon('lock')}</button>
+              <button class="chip-x" data-remove="${p.id}" title="Kaldır">×</button>`}
+            </div>`;
+          }).join('');
+          /* Durum renkleri: yerleşen beyaz, çakışan açık kırmızı, müsait açık yeşil */
+          const armedAsg = !isPast && planUI.armed ? store.assignment(planUI.armed) : null;
+          const othersAtCell = srcPlacements.filter((p) => p.day === d && p.hour === h
+            && !cellPlacements.some((c) => c.id === p.id));
+          const isFilled = cellPlacements.length > 0;
+          const clashTeacher = armedAsg ? othersAtCell.filter((p) => {
+            const a = store.assignment(p.assignmentId);
+            if (!a || a.teacherId !== armedAsg.teacherId) return false;
+            /* 2 × 30 dk birebir aynı hücreyi paylaşabilir */
+            const halvesAtCell = srcPlacements.filter((q) => q.day === d && q.hour === h && q.id !== p.id && q.minutes && q.minutes <= 30).length;
+            const shareOk = planUI.birebirMinutes && planUI.birebirMinutes <= 30 && p.minutes && p.minutes <= 30 && halvesAtCell < 2;
+            return !shareOk;
+          }) : [];
+          const clashClass = armedAsg ? othersAtCell.filter((p) => {
+            const a = store.assignment(p.assignmentId);
+            return a && a.classIds.some((cid) => armedAsg.classIds.includes(cid));
+          }) : [];
+          const conflictHere = !isFilled && !isBlocked && !isGuidance && (clashTeacher.length > 0 || clashClass.length > 0);
+          const armedRem = armedAsg ? (Number(armedAsg.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === armedAsg.id).length : 0;
+          const ready = !!armedAsg && armedRem > 0 && !isFilled && !isBlocked && !isGuidance && !conflictHere;
+          const stateCls = isFilled ? ' tt-filled' : conflictHere ? ' tt-foreign' : ready ? ' tt-ready' : (!isBlocked && !isGuidance) ? ' tt-empty' : '';
+          const clashNote = conflictHere
+            ? [clashTeacher.length ? 'öğretmen dolu' : '', clashClass.length ? 'sınıf dolu' : ''].filter(Boolean).join(' · ')
+            : '';
+          const stateTitle = conflictHere ? ` title="Yerleşemez: ${clashNote}"`
+            : ready ? ' title="Seçili ders buraya yerleşebilir"' : '';
+          const ghost = conflictHere
+            ? [...new Set([...clashTeacher, ...clashClass])].slice(0, 2).map((p) => {
+              const a = store.assignment(p.assignmentId);
+              return `<span class="foreign-chip">${esc(lessonShort(a.lessonId))} · ${esc(classNames(a.classIds))}</span>`;
+            }).join('') + `<span class="cell-note">${esc(clashNote)}</span>`
+            : '';
+          grid += `<div class="tt-cell ${cellConflict ? 'conflict' : ''} ${isBlocked ? 'tt-blocked' : ''} ${isGuidance ? 'tt-guidance' : ''}${stateCls}" data-day="${d}" data-hour="${h}" data-drop="${!isPast && !isGuidance ? '1' : '0'}" data-add="${!isPast && !isGuidance && (planUI.mode === 'class' || planUI.mode === 'teacher') ? '1' : '0'}"${stateTitle}>${isBlocked ? `<span class="blocked-tag">${icon('lock')} dolu</span>` : ''}${isGuidance ? `<span class="guidance-tag">${icon('users')} ${esc(gd.name)}</span>` : ''}${ghost}${chips}</div>`;
+        }
+      }
+      grid += `</div>`;
+
+      let palette = '';
+      if (!isPast && entity && (planUI.mode === 'class' || planUI.mode === 'teacher')) {
+        const teacherId = pickedTeacherId;
+
+        const pool = s.assignments.filter((a) => a.teacherId === teacherId && (planUI.mode !== 'class' || a.classIds.includes(entity.id)));
+        const withRem = pool.map((a) => ({
+          a,
+          rem: Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length)
+        })).sort((x, y) => y.rem - x.rem);
+
+        /* --- Öğretmen seçici (açılır liste) + kartlar --- */
+        const teacherBlock = `<div class="lux-teacher-pick">
+            <span class="lux-label">Öğretmen Seç</span>
+            <select class="select lux-select" data-plan-teacher>${s.teachers.map((t) => `<option value="${t.id}" ${t.id === teacherId ? 'selected' : ''}>${esc(t.name)} · ${esc(t.branch)}</option>`).join('')}</select>
+          </div>
+          ${teacherCardsHtml(teacherId)}`;
+
+        /* --- Öğretmenin sınıfları --- */
+        const teacherClasses = [];
+        pool.forEach((a) => (a.classIds || []).forEach((cid) => {
+          const k = store.klass(cid);
+          if (k && !teacherClasses.some((c) => c.id === cid)) teacherClasses.push(k);
+        }));
+        const classChips = teacherClasses.length
+          ? teacherClasses.map((c) => `<span class="lux-class-chip">${icon('cap')} ${esc(c.name)}</span>`).join('')
+          : `<span class="lux-class-chip muted">sınıf yok</span>`;
+
+        /* --- Ders listesi --- */
+        const items = withRem.map(({ a, rem }) => {
+          const total = Number(a.weeklyHours) || 0;
+          const pct = total ? Math.round(((total - rem) / total) * 100) : 100;
+          return `<button class="lux-lesson ${planUI.armed === a.id ? 'active' : ''} ${rem ? '' : 'done'}" data-assign="${a.id}" draggable="${rem ? 'true' : 'false'}" style="--lc:${lessonColor(a.lessonId)}">
+            <span class="lux-bar"></span>
+            <span class="lux-body">
+              <b>${esc(lessonName(a.lessonId))}</b>
+              <small>${esc(classNames(a.classIds))}</small>
+              <span class="lux-track"><span class="lux-fill" style="width:${pct}%"></span></span>
+            </span>
+            <span class="lux-count">${rem}</span>
+          </button>`;
+        }).join('');
+
+        palette = `<div class="card panel lux-panel ${planUI.collapsed.pool ? 'collapsed' : ''}">
+          <div class="panel-head"><button class="panel-menu" data-side-toggle title="Sağ paneli gizle / aç">☰</button><div class="panel-title">${icon('zap')} Ders Havuzu</div><span class="panel-sub">${planUI.mode === 'class' ? esc(entity.name) : 'atanan dersler'}</span><button class="panel-collapse" data-collapse="pool" title="Daralt / genişlet"></button></div>
+          ${teacherBlock}
+          <div class="lux-classes">${classChips}</div>
+          <div class="lux-list">${items || '<div class="panel-sub">Bu seçim için ders yok.</div>'}</div>
+          <div class="plan-hint" style="margin-top:12px">Dersi <b>seçin</b>, programda boş hücreye <b>tıklayın</b> — yazılsın. Tekrar tıklayınca <b>kaldırılsın</b>.</div>
+        </div>`;
+      }
+
+      if (isPast) {
+        palette = `<div class="card panel">
+          <div class="panel-head"><div class="panel-title">${icon('calendar')} Geçmiş Hafta</div><span class="pill">${N.util.fmtDate(weekMonday)}</span></div>
+          <div class="panel-sub">Bu haftanın kayıtlı programı görüntüleniyor (salt okunur). Düzenlemek için bu haftaya dönün.</div>
+          <button class="btn btn-ghost btn-sm" style="margin-top:10px" data-week="${currentWeekKey}">${icon('refresh')} Bu haftaya dön</button>
+        </div>`;
+      }
+
+      const totalForEntity = planUI.mode === 'class' && entity
+        ? s.assignments.filter((a) => a.classIds.includes(entity.id)).reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0)
+        : placements.length;
+      const conflictCount = placements.filter((p) => conflicts.has(p.id)).length;
+
+      let missingPanel = '';
+      if (!isPast && entity && pickedTeacherId && (planUI.mode === 'class' || planUI.mode === 'teacher')) {
+        const rows = s.assignments
+          .filter((a) => a.teacherId === pickedTeacherId)
+          .map((a) => {
+            const done = s.placements.filter((p) => p.assignmentId === a.id).length;
+            const rem = (Number(a.weeklyHours) || 0) - done;
+            return rem > 0 ? { a, rem } : null;
+          }).filter(Boolean)
+          .sort((x, y) => y.rem - x.rem);
+        const oto = s.oneToOne || [];
+        const otoGroups = (s.otoSheet && s.otoSheet.lessonGroups) || [];
+        const otoRows = (s.otoSheet && s.otoSheet.rows) || [];
+        const sessionFor = (name, lesson) => {
+          const durs = otoRows.filter((x) => normTr(x.name) === normTr(name)).map((x) => x.subjects[lesson]).filter(Boolean);
+          if (!durs.length) return 0;
+          const mn = Math.min(...durs);
+          return mn >= 60 ? 60 : mn;
+        };
+        const otoSheetLinks = otoGroups.length
+          ? otoGroups.flatMap((lg) => lg.students.map((st) => ({ name: st.name, lesson: lg.lesson, mins: st.minutes, cls: st.className, session: sessionFor(st.name, lg.lesson) })))
+          : (((s.otoSheet && s.otoSheet.groups) || []).flatMap((g) => Object.entries(g.subjects).map(([sub, mins]) => ({ name: g.name, lesson: sub, mins, cls: g.className, session: 0 }))));
+        const otoLinks = [
+          ...otoSheetLinks,
+          ...oto.map((e) => {
+            const std = store.byId('students', e.studentId);
+            const les = store.lesson(e.lessonId);
+            return { name: std ? std.name : '', lesson: les ? les.name : '', mins: (e.hours || 1) * 60, cls: '', session: 0 };
+          })
+        ].filter((x) => x.name && x.lesson && x.mins > 0);
+
+        missingPanel = `<div class="card panel lux-missing ${planUI.collapsed.missing ? 'collapsed' : ''}">
+          <div class="panel-head"><div class="panel-title">${icon('alert')} Eksik Saatler</div><span class="pill ${rows.length ? 'amber' : 'lime'}">${rows.length ? rows.length + ' ders' : 'tamam'}</span><button class="panel-collapse" data-collapse="missing" title="Daralt / genişlet"></button></div>
+          <details class="acc" open>
+            <summary>${icon('users')} Öğretmenler</summary>
+            <div class="acc-body">${teacherCardsHtml(pickedTeacherId)}</div>
+          </details>
+          <details class="acc" open>
+            <summary>${icon('clock')} Eksik Dersler <span class="pill ${rows.length ? 'amber' : 'lime'}">${rows.length}</span></summary>
+            <div class="acc-body">
+              ${rows.length ? `<div class="missing-list">${rows.map(({ a, rem }) => `<button type="button" class="missing-item ${planUI.armed === a.id ? 'active' : ''}" data-assign="${a.id}" style="--lc:${lessonColor(a.lessonId)}">
+                <span class="palette-bar" style="background:${lessonColor(a.lessonId)}"></span>
+                <div class="palette-body"><b>${esc(lessonName(a.lessonId))}</b><small>${esc(classNames(a.classIds))}</small></div>
+                <span class="palette-count" style="--lc:${lessonColor(a.lessonId)}">${rem}</span>
+              </button>`).join('')}</div>` : `<div class="panel-sub">Bu öğretmenin tüm ders saatleri yerleşti.</div>`}
+            </div>
+          </details>
+          <details class="acc" ${otoLinks.length ? 'open' : ''}>
+            <summary>${icon('link')} Birebir Listesi <span class="pill">${otoLinks.length}</span></summary>
+            <div class="acc-body">
+              ${otoLinks.length ? otoLinks.slice(0, 14).map((x) => `<button type="button" class="oto-link" data-oto-name="${esc(x.name)}" data-oto-lesson="${esc(x.lesson)}" data-oto-min="${x.mins}" data-oto-session="${x.session || ''}">
+                <span class="oto-link-body"><b>${esc(x.name)}</b><small>${esc(x.lesson)} · ${x.mins} dk${x.cls ? ' · ' + esc(x.cls) : ''}</small></span>
+                <span class="oto-go">+</span>
+              </button>`).join('') : `<div class="panel-sub">Birebir kaydı yok. Tanımlar → Birebir Listesi'nden ekleyin.</div>`}
+            </div>
+          </details>
+        </div>`;
+      }
+
+      const summary = `<div class="card panel">
+        <div class="panel-head"><div class="panel-title">${icon('target')} Özet</div><span class="pill ${conflictCount ? 'rose' : 'lime'}"><span class="dot"></span>${conflictCount ? conflictCount + ' çakışma' : 'temiz'}</span></div>
+        <div class="plan-legend">
+          <div class="row"><span class="dot" style="background:var(--accent)"></span> Görüntülenen <b>${placements.length}</b></div>
+          <div class="row"><span class="dot" style="background:var(--lime)"></span> Hedef saat <b>${totalForEntity}</b></div>
+          <div class="row"><span class="dot" style="background:var(--amber)"></span> Kalan <b>${Math.max(0, totalForEntity - placements.length)}</b></div>
+          <div class="row"><span class="dot" style="background:var(--rose)"></span> Çakışan <b>${conflictCount}</b></div>
+          ${planUI.mode === 'teacher' && entity ? `<div class="row"><span class="dot" style="background:var(--magenta)"></span> Dolu işaretli <b>${(entity.unavailable || []).length}</b></div>` : ''}
+        </div>
+        <div class="plan-hint" style="margin-top:14px">${planUI.mode === 'teacher'
+          ? (planUI.availEdit ? 'İşaretleme açık: boş hücreye tıklayarak <b>dolu</b> işaretleyin; tekrar tıklayınca açılır.' : 'Müsaitlik işaretlemek için araç çubuğundaki <b>Müsaitlik işaretle</b> düğmesini açın.')
+          : 'Farklı bir bakış için <b>Sınıf / Öğretmen / Derslik</b> sekmelerini kullanın.'}</div>
+      </div>`;
+
+      const activeProg = (s.programs || []).find((p) => p.id === s.activeProgramId);
+      return `<section class="view" data-view="program">
+        ${head('Ders Programı', `${activeProg ? `<b>${esc(activeProg.name)}</b> · ` : ''}Haftalık yerleşim · <b>${s.placements.length}</b> ders saati yerleşti`,
+          `<button class="btn btn-ghost" data-action="programs">${icon('layers')} Programlar${(s.programs || []).length ? ` <span class="badge">${s.programs.length}</span>` : ''}</button>
+           ${N.plan.lastDiff ? `<button class="btn btn-ghost" data-action="show-diff">${icon('refresh')} Değişiklikler</button>` : ''}
+           <button class="btn btn-ghost" data-action="clear-plan">${icon('trash')} Temizle</button>
+           <button class="btn btn-ghost" data-action="print-dialog">${icon('printer')} Yazdır</button>
+           <button class="btn btn-primary" data-action="auto-plan">${icon('wand')} Otomatik Planla</button>`)}
+        <div class="plan-layout">
+          <div class="card plan-card">
+            <div class="plan-toolbar">
+              <div class="segmented">
+                <button class="${planUI.mode === 'class' ? 'active' : ''}" data-mode="class">Sınıf</button>
+                <button class="${planUI.mode === 'teacher' ? 'active' : ''}" data-mode="teacher">Öğretmen</button>
+                <button class="${planUI.mode === 'room' ? 'active' : ''}" data-mode="room">Derslik</button>
+              </div>
+              <select class="select" data-entity>
+                ${list.map((x) => `<option value="${x.id}" ${entity && x.id === entity.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
+              </select>
+              <div class="week-nav">
+                <button class="btn-icon" data-week="${prevWeek || ''}" ${prevWeek ? '' : 'disabled'} title="Önceki hafta">‹</button>
+                <span class="week-label"><b>${N.util.fmtDate(weekMonday)}</b><small>${isPast ? 'geçmiş hafta' : 'bu hafta'}</small></span>
+                <button class="btn-icon" data-week="${nextWeek || ''}" ${nextWeek ? '' : 'disabled'} title="Sonraki hafta">›</button>
+              </div>
+              ${planUI.mode === 'teacher' ? `<button class="btn btn-ghost btn-sm ${planUI.availEdit ? 'btn-lock-active' : ''}" data-avail-edit>${icon('lock')} ${planUI.availEdit ? 'İşaretleme açık' : 'Müsaitlik işaretle'}</button>` : ''}
+              <div class="spacer"></div>
+              <button class="btn btn-ghost btn-sm" data-print>${icon('eye')} Ön İzleme</button>
+            </div>
+            ${grid}
+          </div>
+          <div class="plan-under ${planUI.sideHidden ? 'side-hidden' : ''}">
+            ${palette}
+            ${missingPanel}
+          </div>
+        </div>
+        ${planUI.sideHidden ? `<button class="side-handle" data-side-toggle title="Sağ paneli aç">☰</button>` : ''}
+      </section>`;
+    },
+
+    bind(root) {
+      const entity = selectedEntity();
+      root.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+        planUI.mode = b.dataset.mode;
+        N.app.renderCurrent();
+      }));
+      const availBtn = root.querySelector('[data-avail-edit]');
+      if (availBtn) availBtn.addEventListener('click', () => {
+        planUI.availEdit = !planUI.availEdit;
+        N.app.renderCurrent();
+      });
+      const sel = root.querySelector('[data-entity]');
+      if (sel) sel.addEventListener('change', () => {
+        planUI.selected[planUI.mode] = sel.value;
+        N.app.renderCurrent();
+      });
+      const printBtn = root.querySelector('[data-print]');
+      if (printBtn) printBtn.addEventListener('click', () => {
+        const hasEnt = !!selectedEntity();
+        const scope = hasEnt ? 'current' : (store.state.classes.length ? 'classes' : 'teachers');
+        printScope(scope, 'portrait');
+      });
+      const diffBtn = root.querySelector('[data-action="show-diff"]');
+      if (diffBtn) diffBtn.addEventListener('click', () => openDiffView());
+
+      root.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const p = store.state.placements.find((x) => x.id === b.dataset.remove);
+        if (!p) return;
+        store.mutate((s) => {
+          s.placements = s.placements.filter((x) => x.id !== p.id);
+          store.log('Yerleşim kaldırıldı', 'trash');
+        });
+      }));
+
+      root.querySelectorAll('[data-lock]').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = b.dataset.lock;
+        store.mutate((s) => {
+          const target = s.placements.find((x) => x.id === id);
+          if (!target) return;
+          target.locked = !target.locked;
+          store.log(target.locked ? 'Ders kilitlendi' : 'Ders kilidi açıldı', 'lock');
+        });
+      }));
+
+      if (planUI.mode === 'teacher' && entity && planUI.availEdit) {
+        root.querySelectorAll('.tt-cell').forEach((cell) => {
+          cell.addEventListener('click', () => {
+            if (cell.querySelector('.lesson-chip')) return;
+            const day = parseInt(cell.dataset.day, 10);
+            const hour = parseInt(cell.dataset.hour, 10);
+            const k = day + '-' + hour;
+            const t = store.teacher(entity.id);
+            if (!t) return;
+            const had = (t.unavailable || []).includes(k);
+            store.mutate((st) => {
+              const tt = st.teachers.find((x) => x.id === t.id);
+              if (!tt) return;
+              const list = new Set(tt.unavailable || []);
+              if (had) list.delete(k); else list.add(k);
+              tt.unavailable = [...list].sort();
+              store.log(`${had ? 'Müsaitlik açıldı' : 'Dolu işaretlendi'}: ${t.name} · ${hour + 1}. saat`, 'lock');
+            });
+            ui.toast(had ? 'Müsaitlik açıldı' : 'Dolu işaretlendi', `${t.name} · ${hour + 1}. saat`, had ? 'success' : 'info');
+          });
+        });
+        return;
+      }
+
+      const canPlace = (planUI.mode === 'class' || planUI.mode === 'teacher') && !!entity;
+      if (!canPlace) return;
+      const cells = root.querySelectorAll('.tt-cell[data-drop="1"]');
+
+      cells.forEach((cell) => {
+        cell.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          if (e.dataTransfer) {
+            const eff = e.dataTransfer.effectAllowed;
+            e.dataTransfer.dropEffect = eff === 'move' ? 'move' : 'copy';
+          }
+          cell.classList.add('drop-over');
+        });
+        cell.addEventListener('dragleave', () => cell.classList.remove('drop-over'));
+        cell.addEventListener('drop', (e) => {
+          e.preventDefault();
+          cell.classList.remove('drop-over');
+          let payload = null;
+          try { payload = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { return; }
+          if (!payload) return;
+          const day = parseInt(cell.dataset.day, 10);
+          const hour = parseInt(cell.dataset.hour, 10);
+
+          if (payload.kind === 'assignment') {
+            tryPlaceAssignment(store.assignment(payload.id), day, hour, cell);
+          } else if (payload.kind === 'placement') {
+            const p = store.state.placements.find((x) => x.id === payload.id);
+            if (!p || (p.day === day && p.hour === hour)) return;
+            const reasons = N.plan.validate(store.state, p.assignmentId, day, hour, [p.id]);
+            if (reasons.length) {
+              cell.classList.add('shake');
+              setTimeout(() => cell.classList.remove('shake'), 450);
+              return ui.toast('Taşınamadı', reasons[0], 'error');
+            }
+            store.mutate((s) => {
+              const target = s.placements.find((x) => x.id === p.id);
+              if (target) { target.day = day; target.hour = hour; }
+              store.log('Ders taşındı', 'calendar');
+            });
+          }
+        });
+      });
+
+      cells.forEach((cell) => {
+        cell.addEventListener('click', (e) => {
+          if (e.target.closest('.lesson-chip')) return;
+          if (cell.querySelector('.lesson-chip')) return;
+          const day = parseInt(cell.dataset.day, 10);
+          const hour = parseInt(cell.dataset.hour, 10);
+          if (planUI.armed) return tryPlaceAssignment(store.assignment(planUI.armed), day, hour, cell);
+          if (planUI.mode === 'class') openManualLesson(day, hour, entity);
+        });
+      });
+
+      root.querySelectorAll('[data-assign]').forEach((item) => {
+        item.addEventListener('click', () => {
+          if (item.classList.contains('done')) return ui.toast('Bu dersin saatleri tamam', 'Tüm haftalık saatler yerleşti.', 'info');
+          planUI.birebirMinutes = null;
+          planUI.armed = planUI.armed === item.dataset.assign ? null : item.dataset.assign;
+          N.app.renderCurrent();
+        });
+        item.addEventListener('dragstart', (e) => {
+          if (item.classList.contains('done')) { e.preventDefault(); return; }
+          e.dataTransfer.setData('text/plain', JSON.stringify({ kind: 'assignment', id: item.dataset.assign }));
+          e.dataTransfer.effectAllowed = 'copy';
+        });
+      });
+      root.querySelectorAll('[data-chip]').forEach((chip) => {
+        chip.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData('text/plain', JSON.stringify({ kind: 'placement', id: chip.dataset.chip }));
+          e.dataTransfer.effectAllowed = 'move';
+        });
+      });
+
+      // Öğretmen kartları (Ders Havuzu + Eksik Saatler)
+      root.querySelectorAll('[data-pick-teacher]').forEach((b) => b.addEventListener('click', () => {
+        if (planUI.mode === 'teacher') planUI.selected.teacher = b.dataset.pickTeacher;
+        else planUI.teacherPick = b.dataset.pickTeacher;
+        planUI.armed = null;
+        N.app.renderCurrent();
+      }));
+      // Öğretmen açılır listesi
+      const planTeacher = root.querySelector('[data-plan-teacher]');
+      if (planTeacher) planTeacher.addEventListener('change', () => {
+        planUI.teacherPick = planTeacher.value;
+        planUI.armed = null;
+        N.app.renderCurrent();
+      });
+      // Birebir kaydı → ders eşleştir ve yerleştirmek üzere seç
+      root.querySelectorAll('[data-oto-name]').forEach((b) => b.addEventListener('click', () => {
+        matchOto(b.dataset.otoName, b.dataset.otoLesson, Number(b.dataset.otoMin) || 0, Number(b.dataset.otoSession) || 0);
+      }));
+      // Hafta gezinme
+      root.querySelectorAll('[data-week]').forEach((b) => b.addEventListener('click', () => {
+        if (b.disabled) return;
+        const k = b.dataset.week;
+        planUI.viewWeek = k && k !== N.util.weekKey(new Date()) ? k : null;
+        N.app.renderCurrent();
+      }));
+      // Sağ paneli gizle / aç
+      root.querySelectorAll('[data-side-toggle]').forEach((b) => b.addEventListener('click', () => {
+        planUI.sideHidden = !planUI.sideHidden;
+        N.app.renderCurrent();
+      }));
+      // Sağdaki kartları daralt / genişlet
+      root.querySelectorAll('[data-collapse]').forEach((b) => b.addEventListener('click', () => {
+        const k = b.dataset.collapse;
+        planUI.collapsed[k] = !planUI.collapsed[k];
+        N.app.renderCurrent();
+      }));
+    }
+  };
+
+  /* =====================================================
+     RAPORLAR
+     ===================================================== */
+  const reportUI = { type: 'class', entity: { class: null, teacher: null, room: null }, range: { from: '', to: '' } };
+
+  const REPORT_TYPES = [
+    { id: 'sheet', name: 'Çarşaf Ders Programı', sub: 'Tüm öğretmenler · gün × saat', ic: 'table' },
+    { id: 'class', name: 'Sınıf Programı', sub: 'Bir şubenin haftalık programı', ic: 'cap' },
+    { id: 'teacher', name: 'Öğretmen Programı', sub: 'Bir öğretmenin haftalık programı', ic: 'users' },
+    { id: 'room', name: 'Derslik Programı', sub: 'Bir mekânın haftalık programı', ic: 'door' },
+    { id: 'teacherSummary', name: 'Öğretmen Raporu', sub: '2 tarih arası öğrenci ders toplamı', ic: 'chart' },
+    { id: 'extra', name: 'Ek Ders Çizelgesi', sub: 'Öğretmen bazında ders saatleri', ic: 'clock' },
+    { id: 'summary', name: 'Genel Özet', sub: 'Tüm verilerin tek sayfa özeti', ic: 'chart' }
+  ];
+
+  function reportEntityList() {
+    if (reportUI.type === 'class') return store.state.classes;
+    if (reportUI.type === 'teacher') return store.state.teachers;
+    if (reportUI.type === 'room') return store.state.rooms;
+    return [];
+  }
+  function reportEntity() {
+    const list = reportEntityList();
+    if (!list.length) return null;
+    let id = reportUI.entity[reportUI.type];
+    if (!id || !list.some((x) => x.id === id)) { id = list[0].id; reportUI.entity[reportUI.type] = id; }
+    return list.find((x) => x.id === id) || null;
+  }
+
+  /* ---------------- Yazdır / Excel (Progmatic · YAZDIR) ---------------- */
+  function csvCell(v) {
+    const t = String(v == null ? '' : v);
+    return /[";\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  }
+
+  function placementMatches(p, type, entity) {
+    const a = store.assignment(p.assignmentId);
+    if (!a) return false;
+    if (type === 'class') return a.classIds.includes(entity.id);
+    if (type === 'teacher') return a.teacherId === entity.id;
+    return a.roomId === entity.id;
+  }
+
+  function scopeEntities(scope) {
+    const s = store.state;
+    if (scope === 'classes') return s.classes.map((e) => ({ type: 'class', entity: e }));
+    if (scope === 'teachers') return s.teachers.map((e) => ({ type: 'teacher', entity: e }));
+    const ent = selectedEntity();
+    return ent ? [{ type: planUI.mode, entity: ent }] : [];
+  }
+
+  function typeLabelOf(type) {
+    return type === 'class' ? 'Sınıf' : type === 'teacher' ? 'Öğretmen' : 'Derslik';
+  }
+
+  function currentScopeLabel() {
+    const ent = selectedEntity();
+    return ent ? `${typeLabelOf(planUI.mode)} · ${ent.name}` : 'Seçili yok';
+  }
+
+  function exportScopeCsv(scope) {
+    const s = store.state;
+    const days = s.settings.days.slice(0, s.settings.activeDays);
+    const lessons = N.schedule.day(s.settings).flow.filter((x) => x.kind === 'lesson');
+    if (scope === 'sheet') {
+      const lines = [];
+      lines.push([csvCell(s.settings.school), csvCell(`${s.settings.year} Eğitim Öğretim Yılı`)].join(';'));
+      lines.push([csvCell('Çarşaf Ders Programı')].join(';'));
+      lines.push(['Gün', 'Saat', ...s.teachers.map((t) => csvCell(t.name))].join(';'));
+      days.forEach((d, di) => {
+        for (const slot of lessons) {
+          const row = [csvCell(d), csvCell(`${N.schedule.fmt(slot.start)}-${N.schedule.fmt(slot.end)}`)];
+          for (const t of s.teachers) {
+            const cell = s.placements.filter((p) => p.day === di && p.hour === slot.hour).map((p) => {
+              const a = store.assignment(p.assignmentId);
+              if (!a || a.teacherId !== t.id) return '';
+              const cls = (a.classIds || []).map((cid) => (store.klass(cid) || {}).name).filter(Boolean).join(',');
+              return cls ? `${lessonName(a.lessonId)} (${cls})` : lessonName(a.lessonId);
+            }).filter(Boolean).join(' + ');
+            row.push(csvCell(cell));
+          }
+          lines.push(row.join(';'));
+        }
+      });
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'cersaf-ders-programi.csv';
+      document.body.appendChild(link);
+      link.click();
+      const href = link.href;
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 4000);
+      ui.toast('Excel dosyası indirildi', link.download, 'success');
+      return;
+    }
+    const ents = scopeEntities(scope);
+    if (!ents.length) return ui.toast('Dışa aktarılacak kayıt yok', '', 'warn');
+    const lines = [];
+    lines.push([csvCell(s.settings.school), csvCell(`${s.settings.year} Eğitim Öğretim Yılı`)].join(';'));
+    for (const { type, entity } of ents) {
+      lines.push('');
+      lines.push([csvCell(typeLabelOf(type)), csvCell(entity.name)].join(';'));
+      lines.push(['Saat', ...days].map(csvCell).join(';'));
+      for (const slot of lessons) {
+        const row = [`${N.schedule.fmt(slot.start)}-${N.schedule.fmt(slot.end)}`];
+        const gd = s.settings.guidance;
+        for (let d = 0; d < days.length; d++) {
+          const cell = s.placements
+            .filter((p) => p.day === d && p.hour === slot.hour && placementMatches(p, type, entity))
+            .map((p) => {
+              const a = store.assignment(p.assignmentId);
+              if (!a) return '';
+              const main = lessonName(a.lessonId);
+              const second = type === 'class' ? teacherName(a.teacherId) : classNames(a.classIds);
+              return second ? `${main} (${second})` : main;
+            })
+            .join(' + ');
+          const gCell = !cell && type === 'class' && gd && gd.enabled && d === Number(gd.day) && slot.hour === Number(gd.hour) ? gd.name : '';
+          row.push(cell || gCell);
+        }
+        lines.push(row.map(csvCell).join(';'));
+      }
+    }
+    const name = scope === 'classes' ? 'tum-siniflar' : scope === 'teachers' ? 'tum-ogretmenler' : 'secili-program';
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `ders-programi-${name}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    const href = link.href;
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 4000);
+    ui.toast('Excel dosyası indirildi', link.download, 'success');
+  }
+
+  /* Çarşaf yazdırmayı tek sayfaya otomatik sığdır */
+  function fitSheetPrint(area) {
+    let st = document.getElementById('sheet-print-fit');
+    const paper = area.querySelector('.sheet-paper');
+    if (!paper) { if (st) st.textContent = ''; return; }
+    const rows = Math.max(1, Number(paper.dataset.rows) || 40);
+    const paperMm = 180; // A4 yatayda varsayılan kenar boşluklarında bile taşmaz
+    const headMm = 12, footMm = 5, theadMm = 8;
+    const rowMm = Math.max(1.6, (paperMm - headMm - footMm - theadMm) / rows);
+    const fs = Math.max(3.2, Math.min(7, rowMm * 2.6));
+    const thFs = Math.max(3.2, Math.min(6, fs));
+    const hideTime = rowMm < 4.2;
+    if (!st) { st = document.createElement('style'); st.id = 'sheet-print-fit'; document.head.appendChild(st); }
+    st.textContent = `@media print {
+      #print-area .sheet-table { height: auto; flex: none; }
+      #print-area .sheet-table th { height: ${theadMm}mm; max-height: ${theadMm}mm; overflow: hidden; font-size: ${thFs}px; line-height: 1.05; padding: 1px; }
+      #print-area .sheet-table td,
+      #print-area .sheet-table td.sh-cell,
+      #print-area .sheet-table td.sh-hour-col,
+      #print-area .sheet-table td.sh-day-col { height: ${rowMm}mm; max-height: ${rowMm}mm; overflow: hidden; font-size: ${fs}px; line-height: 1; padding: 0 1px; }
+      #print-area .sheet-table td.sh-cell b,
+      #print-area .sheet-table td.sh-cell small,
+      #print-area .sheet-table td.sh-cell.sh-guide { font-size: ${fs}px; line-height: 1; white-space: nowrap; }
+      #print-area .sheet-table td.sh-day-col { padding: 0; letter-spacing: 0.04em; }
+      #print-area .sheet-table td.sh-hour-col { text-align: center; }
+      ${hideTime ? '#print-area .sheet-table td.sh-hour-col small { display: none; }' : `#print-area .sheet-table td.sh-hour-col small { font-size: ${Math.max(3, fs - 1)}px; line-height: 1; }`}
+    }`;
+  }
+
+  function printScope(scope, orient) {
+    if (scope === 'sheet') return openSidePreview(paperSheet(), 'sheet', 'landscape');
+    const ents = scopeEntities(scope);
+    if (!ents.length) return ui.toast('Yazdırılacak kayıt yok', '', 'warn');
+    const entsHtml = ents.map(({ type, entity }) => paperSchedule(type, entity)).join('');
+    openSidePreview(entsHtml, scope, orient);
+  }
+
+  /* Sağ taraftan açılan ön izleme paneli */
+  function openSidePreview(html, scope, orient) {
+    let drawer = document.getElementById('preview-drawer');
+    if (drawer) drawer.remove();
+    drawer = document.createElement('div');
+    drawer.id = 'preview-drawer';
+    drawer.className = 'preview-drawer';
+    drawer.innerHTML = `
+      <div class="preview-drawer-head">
+        <div>
+          <b>${icon('eye')} Ön İzleme</b>
+          <small>Ders programı çıktısı · ${orient === 'landscape' ? 'Yatay' : 'Dikey'}</small>
+        </div>
+        <div class="preview-drawer-actions">
+          <button class="btn btn-ghost btn-sm" data-pv-csv>${icon('table')} Excel</button>
+          <button class="btn btn-ghost btn-sm" data-pv-pdf>${icon('download')} PDF</button>
+          <button class="btn btn-primary btn-sm" data-pv-print>${icon('printer')} Yazdır</button>
+          <button class="btn-icon" data-pv-close aria-label="Kapat">${icon('x')}</button>
+        </div>
+      </div>
+      <div class="preview-drawer-body">
+        <div class="preview-paper">
+          <div class="preview-paper-head">
+            <h3>AKS · Ders Programı</h3>
+            <div class="preview-paper-meta">
+              <span><b>Okul:</b> ${esc(store.state.settings.school)}</span>
+              <span><b>Yıl:</b> ${esc(store.state.settings.year)}</span>
+              <span><b>Günler:</b> ${esc(store.state.settings.days.slice(0, store.state.settings.activeDays).join(', '))}</span>
+            </div>
+          </div>
+          ${html}
+        </div>
+      </div>`;
+    document.body.appendChild(drawer);
+    requestAnimationFrame(() => drawer.classList.add('open'));
+
+    const close = () => {
+      drawer.classList.remove('open');
+      setTimeout(() => drawer.remove(), 280);
+    };
+    drawer.querySelector('[data-pv-close]').addEventListener('click', close);
+    drawer.querySelector('[data-pv-print]').addEventListener('click', () => {
+      let area = document.getElementById('print-area');
+      if (!area) { area = document.createElement('div'); area.id = 'print-area'; document.body.appendChild(area); }
+      area.innerHTML = html;
+      fitSheetPrint(area);
+      let st = document.getElementById('page-orient');
+      if (!st) { st = document.createElement('style'); st.id = 'page-orient'; document.head.appendChild(st); }
+      st.textContent = `@media print { @page { size: A4 ${orient === 'landscape' ? 'landscape' : 'portrait'}; margin: ${orient === 'landscape' ? '8mm' : '12mm'}; } }`;
+      window.print();
+    });
+    drawer.querySelector('[data-pv-csv]').addEventListener('click', () => exportScopeCsv(scope));
+    drawer.querySelector('[data-pv-pdf]').addEventListener('click', async () => {
+      if (!(window.noctis && window.noctis.exportPdf)) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
+      const res = await window.noctis.exportPdf({ html, landscape: orient === 'landscape', filename: `ders-programi-${scope}-${new Date().toISOString().slice(0, 10)}.pdf` });
+      pdfDone(res);
+    });
+    drawer.addEventListener('mousedown', (e) => { if (e.target === drawer) close(); });
+  }
+
+  function openPrintDialog() {
+    const hasEnt = !!selectedEntity();
+    let scope = hasEnt ? 'current' : (store.state.classes.length ? 'classes' : 'teachers');
+    let orient = 'portrait';
+    const btn = (group, val, label, active, disabled) =>
+      `<button class="${active ? 'active' : ''}" data-${group}="${val}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+    ui.modal({
+      title: 'Yazdır',
+      sub: 'Ders programı çıktısı',
+      body: `<div class="plan-section-title">Kapsam</div>
+        <div class="segmented print-seg">
+          ${btn('scope', 'current', `Seçili · ${esc(currentScopeLabel())}`, scope === 'current', !hasEnt)}
+          ${btn('scope', 'classes', 'Tüm Sınıflar', scope === 'classes')}
+          ${btn('scope', 'teachers', 'Tüm Öğretmenler', scope === 'teachers')}
+          ${btn('scope', 'sheet', 'Çarşaf', scope === 'sheet')}
+        </div>
+        <div class="plan-section-title">Yön</div>
+        <div class="segmented print-seg">
+          ${btn('orient', 'portrait', 'Dikey', orient === 'portrait')}
+          ${btn('orient', 'landscape', 'Yatay', orient === 'landscape')}
+        </div>
+        <div class="form-note" style="margin-top:14px">Çıktıya okul adı, eğitim yılı ve program başlığı dahil edilir. Birden fazla kayıt yazdırıldığında her kayıt ayrı sayfaya başlar. <b>Excel</b> düğmesi noktalı virgül ayracılı <b>.csv</b> dosyası indirir.</div>`,
+      foot: `<button class="btn btn-ghost" data-close>Vazgeç</button>
+        <button class="btn btn-ghost" data-csv>${icon('table')} Excel</button>
+        <button class="btn btn-primary" data-do-print>${icon('printer')} Yazdır</button>`,
+      onMount(wrap, close) {
+        wrap.querySelectorAll('[data-scope]').forEach((b) => b.addEventListener('click', () => {
+          if (b.disabled) return;
+          wrap.querySelectorAll('[data-scope]').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          scope = b.dataset.scope;
+        }));
+        wrap.querySelectorAll('[data-orient]').forEach((b) => b.addEventListener('click', () => {
+          wrap.querySelectorAll('[data-orient]').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          orient = b.dataset.orient;
+        }));
+        wrap.querySelector('[data-csv]').addEventListener('click', () => exportScopeCsv(scope));
+        wrap.querySelector('[data-do-print]').addEventListener('click', () => { close(); printScope(scope, orient); });
+      }
+    });
+  }
+
+  function paperSheet() {
+    const s = store.state;
+    const days = s.settings.days.slice(0, s.settings.activeDays);
+    const hours = s.settings.hoursPerDay;
+    const teachers = s.teachers;
+    const flow = N.schedule.day(s.settings).flow.filter((x) => x.kind === 'lesson');
+    const timeOf = (h) => {
+      const f = flow.find((x) => x.hour === h);
+      return f ? `${N.schedule.fmt(f.start)}–${N.schedule.fmt(f.end)}` : `${h + 1}. saat`;
+    };
+    const gd = s.settings.guidance || {};
+
+    const head = `<tr>
+      <th class="sh-day-col">Gün</th>
+      <th class="sh-hour-col">Saat</th>
+      ${teachers.map((t) => `<th class="sh-teacher-col"><b>${esc(t.name)}</b><small>${esc(t.branch || '')}</small></th>`).join('')}
+    </tr>`;
+
+    const rows = [];
+    days.forEach((d, di) => {
+      for (let h = 0; h < hours; h++) {
+        const isGuidance = gd.enabled && di === Number(gd.day) && h === Number(gd.hour);
+        const cells = teachers.map((t) => {
+          if (isGuidance) return `<td class="sh-cell sh-guide">${esc(gd.name || 'Rehberlik')}</td>`;
+          const ps = s.placements.filter((p) => {
+            if (p.day !== di || p.hour !== h) return false;
+            const a = store.assignment(p.assignmentId);
+            return a && a.teacherId === t.id;
+          });
+          if (!ps.length) return '<td class="sh-cell"></td>';
+          const inner = ps.map((p) => {
+            const a = store.assignment(p.assignmentId);
+            const cls = (a.classIds || []).map((cid) => (store.klass(cid) || {}).name).filter(Boolean).join(',');
+            const rm = a.roomId ? store.room(a.roomId) : null;
+            const sub = [cls, rm ? rm.name : ''].filter(Boolean).join(' / ');
+            return `<b>${esc(lessonShort(a.lessonId))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}`;
+          }).join('');
+          return `<td class="sh-cell filled">${inner}</td>`;
+        }).join('');
+        rows.push(`<tr class="sh-row ${h === 0 ? 'day-start' : ''} ${di % 2 ? 'day-alt' : ''}">${h === 0 ? `<td class="sh-day-col" rowspan="${hours}">${esc(d)}</td>` : ''}<td class="sh-hour-col">${h + 1}<small>${timeOf(h)}</small></td>${cells}</tr>`);
+      }
+    });
+
+    return `<div class="paper sheet-paper" data-rows="${days.length * hours}" data-teachers="${teachers.length}">
+      <div class="paper-head">
+        <div class="school">${esc(s.settings.school)}</div>
+        <h1>Çarşaf Ders Programı</h1>
+        <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${teachers.length} öğretmen · ${days.length} gün × ${hours} saat</div>
+      </div>
+      <table class="sheet-table">
+        <thead>${head}</thead>
+        <tbody>${rows.join('')}</tbody>
+      </table>
+      <div class="paper-foot"><span>${esc(s.settings.school)} · Çarşaf Ders Programı</span></div>
+    </div>`;
+  }
+
+  function paperSchedule(type, entity) {
+    const s = store.state;
+    const days = s.settings.days.slice(0, s.settings.activeDays);
+    const hours = s.settings.hoursPerDay;
+    const flow = N.schedule.day(s.settings).flow;
+    const timeOfHour = (h) => {
+      const f = flow.find((x) => x.kind === 'lesson' && x.hour === h);
+      return f ? `${N.schedule.fmt(f.start)}–${N.schedule.fmt(f.end)}` : '';
+    };
+    const rows = [];
+    for (let h = 0; h < hours; h++) {
+      const cells = days.map((d, di) => {
+        const ps = s.placements.filter((p) => {
+          if (p.day !== di || p.hour !== h) return false;
+          const a = store.assignment(p.assignmentId);
+          if (!a) return false;
+          if (type === 'class') return a.classIds.includes(entity.id);
+          if (type === 'teacher') return a.teacherId === entity.id;
+          return a.roomId === entity.id;
+        });
+        if (!ps.length) return '<td></td>';
+        const content = ps.map((p) => {
+          const a = store.assignment(p.assignmentId);
+          const second = type === 'class' ? teacherName(a.teacherId) : classNames(a.classIds);
+          const rm = type !== 'room' && a.roomId ? store.room(a.roomId) : null;
+          return `<b>${esc(lessonName(a.lessonId))}</b><small>${esc(second)}${rm ? ' / ' + esc(rm.name) : ''}</small>`;
+        }).join('<hr style="border:0;border-top:1px dashed #ddd;margin:3px 0">');
+        return `<td class="filled">${content}</td>`;
+      }).join('');
+      rows.push(`<tr><td class="hour"><b>${h + 1}</b><small>${timeOfHour(h)}</small></td>${cells}</tr>`);
+    }
+    const title = type === 'class' ? 'Sınıf' : type === 'teacher' ? 'Öğretmen' : 'Derslik';
+    return `<div class="paper">
+      <div class="paper-head">
+        <div class="school">${esc(s.settings.school)}</div>
+        <h1>Haftalık Ders Programı</h1>
+        <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${esc(N.util.todayLabel())}</div>
+      </div>
+      <div class="paper-title"><h2>${title}: ${esc(entity.name)}</h2><span>AKS v1.0 · Ultra Edition</span></div>
+      <table>
+        <thead><tr><th style="width:34px">Saat</th>${days.map((d) => `<th>${esc(d)}</th>`).join('')}</tr></thead>
+        <tbody>${rows.join('')}</tbody>
+      </table>
+      <div class="paper-foot"><span>${esc(s.settings.school)} · Haftalık Ders Dağıtım Çizelgesi</span></div>
+    </div>`;
+  }
+
+  function classNamesForClass(entity) {
+    const c = store.state.assignments.filter((a) => a.classIds.includes(entity.id)).length;
+    return `${c} ders ataması`;
+  }
+
+  function paperExtra() {
+    const s = store.state;
+    const rows = s.teachers.map((t) => {
+      const asg = s.assignments.filter((a) => a.teacherId === t.id);
+      const hours = asg.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+      const cls = new Set();
+      asg.forEach((a) => a.classIds.forEach((c) => cls.add(c)));
+      return `<tr><td>${esc(t.name)}</td><td>${esc(t.branch)}</td><td style="text-align:center"><b>${hours}</b></td><td style="text-align:center">${cls.size}</td></tr>`;
+    }).join('');
+    const total = s.assignments.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+    return `<div class="paper">
+      <div class="paper-head">
+        <div class="school">${esc(s.settings.school)}</div>
+        <h1>Ek Ders Çizelgesi</h1>
+        <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${esc(N.util.todayLabel())}</div>
+      </div>
+      <div class="paper-title"><h2>Öğretmen Bazında Haftalık Ders Saatleri</h2><span>${s.teachers.length} öğretmen</span></div>
+      <table>
+        <thead><tr><th>Öğretmen</th><th>Branş</th><th style="width:90px;text-align:center">Ders Saati</th><th style="width:80px;text-align:center">Sınıf</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="4" style="text-align:center;color:#999">Kayıt yok</td></tr>'}
+          <tr><td colspan="2"><b>Toplam</b></td><td style="text-align:center"><b>${total}</b></td><td></td></tr>
+        </tbody>
+      </table>
+      <div class="paper-foot"><span>${esc(s.settings.school)} · Ek Ders Çizelgesi</span></div>
+    </div>`;
+  }
+
+  function paperSummary() {
+    const s = store.state;
+    const st = store.stats();
+    const conflicts = N.plan.conflicts(s).size;
+    const counts = s.placements.length;
+    const rows = s.classes.map((c) => {
+      const asg = s.assignments.filter((a) => a.classIds.includes(c.id));
+      const hours = asg.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+      const placed = s.placements.filter((p) => { const a = store.assignment(p.assignmentId); return a && a.classIds.includes(c.id); }).length;
+      return `<tr><td>${esc(c.name)}</td><td>${esc(c.level)}</td><td style="text-align:center">${asg.length}</td><td style="text-align:center">${hours}</td><td style="text-align:center">${placed}</td></tr>`;
+    }).join('');
+    return `<div class="paper">
+      <div class="paper-head">
+        <div class="school">${esc(s.settings.school)}</div>
+        <h1>Genel Özet</h1>
+        <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${esc(N.util.todayLabel())}</div>
+      </div>
+      <div class="paper-title"><h2>Planlama Durumu</h2><span>AKS</span></div>
+      <div class="summary-list">
+        <div class="summary-row"><span>Ders tanımı</span><b>${st.lessons}</b></div>
+        <div class="summary-row"><span>Öğretmen</span><b>${st.teachers}</b></div>
+        <div class="summary-row"><span>Sınıf</span><b>${st.classes}</b></div>
+        <div class="summary-row"><span>Derslik</span><b>${st.rooms}</b></div>
+        <div class="summary-row"><span>Atama</span><b>${st.assignments}</b></div>
+        <div class="summary-row"><span>Toplam ders saati</span><b>${st.totalHours}</b></div>
+        <div class="summary-row"><span>Yerleşen ders saati</span><b>${counts}</b></div>
+        <div class="summary-row"><span>Çakışma</span><b>${conflicts}</b></div>
+      </div>
+      <div class="paper-title" style="margin-top:26px"><h2>Sınıf Bazında Yük</h2><span>atama · saat · yerleşen</span></div>
+      <table>
+        <thead><tr><th>Sınıf</th><th>Seviye</th><th style="text-align:center">Atama</th><th style="text-align:center">Saat</th><th style="text-align:center">Yerleşen</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5" style="text-align:center;color:#999">Kayıt yok</td></tr>'}</tbody>
+      </table>
+      <div class="paper-foot"><span>${esc(s.settings.school)} · Genel Özet</span></div>
+    </div>`;
+  }
+
+  function paperTeacherSummary() {
+    const s = store.state;
+    const rows = (s.otoSheet && s.otoSheet.rows) || [];
+    const fromTs = reportUI.range.from ? new Date(reportUI.range.from + 'T00:00:00').getTime() : null;
+    const toTs = reportUI.range.to ? new Date(reportUI.range.to + 'T23:59:59').getTime() : null;
+    const filtered = rows.filter((x) => (!fromTs || x.ts >= fromTs) && (!toTs || x.ts <= toTs));
+    const list = s.teachers.map((t) => {
+      const branches = String(t.branch || '').split('/').map((b) => normTr(b)).filter(Boolean);
+      const map = new Map();
+      let total = 0;
+      filtered.forEach((x) => Object.entries(x.subjects).forEach(([sub, mins]) => {
+        const ns = normTr(sub);
+        const hit = branches.some((b) => ns === b || ns.startsWith(b) || b.startsWith(ns) || b.includes(ns) || ns.includes(b));
+        if (!hit) return;
+        total += mins;
+        const key = x.no || x.name;
+        const cur = map.get(key) || { name: x.name, cls: x.className, mins: 0 };
+        cur.mins += mins;
+        if (x.className) cur.cls = x.className;
+        map.set(key, cur);
+      }));
+      return { t, students: [...map.values()].sort((a, b) => b.mins - a.mins), total };
+    }).sort((a, b) => b.total - a.total);
+    const grand = list.reduce((m, x) => m + x.total, 0);
+    const rangeLabel = reportUI.range.from || reportUI.range.to
+      ? `${reportUI.range.from ? N.util.fmtDate(new Date(reportUI.range.from + 'T00:00:00')) : '…'} – ${reportUI.range.to ? N.util.fmtDate(new Date(reportUI.range.to + 'T00:00:00')) : '…'}`
+      : 'Tüm tarihler';
+    return `<div class="paper">
+      <div class="paper-head">
+        <div class="school">${esc(s.settings.school)}</div>
+        <h1>Öğretmen Raporu</h1>
+        <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${esc(rangeLabel)} · ${esc(N.util.todayLabel())}</div>
+      </div>
+      <div class="paper-title"><h2>Öğrenci Ders Toplamları</h2><span>${filtered.length} kayıt · ${grand} dk</span></div>
+      <table>
+        <thead><tr><th>Öğretmen</th><th>Branş</th><th style="text-align:center">Öğrenci</th><th style="text-align:center">Toplam dk</th><th>Öğrenciler</th></tr></thead>
+        <tbody>${list.map((x) => `<tr>
+          <td>${esc(x.t.name)}</td>
+          <td>${esc(x.t.branch || '—')}</td>
+          <td style="text-align:center">${x.students.length}</td>
+          <td style="text-align:center"><b>${x.total}</b></td>
+          <td>${x.students.slice(0, 6).map((st) => `${esc(st.name)} <span style="color:#999">(${st.mins} dk)</span>`).join(' · ') || '<span style="color:#bbb">—</span>'}</td>
+        </tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#999">Kayıt yok</td></tr>'}</tbody>
+      </table>
+      ${rows.length ? '' : '<div class="form-note" style="margin-top:14px;color:#888">Birebir Google Sheet verisi yok. Birebir Listesi → Google Sheet\'ten Çek ile veri çekin.</div>'}
+      <div class="paper-foot"><span>${esc(s.settings.school)} · Öğretmen Raporu</span></div>
+    </div>`;
+  }
+
+  N.views.reports = {
+    render() {
+      const entity = reportEntity();
+      const types = REPORT_TYPES.map((t) => `<button class="report-type ${reportUI.type === t.id ? 'active' : ''}" data-type="${t.id}">
+        <span class="rt-icon">${icon(t.ic)}</span>
+        <span><b>${t.name}</b><small>${t.sub}</small></span>
+      </button>`).join('');
+
+      let paper = '';
+      if (['class', 'teacher', 'room'].includes(reportUI.type)) {
+        paper = entity ? paperSchedule(reportUI.type, entity) : ui.empty({ ic: 'printer', title: 'Yazdırılacak kayıt yok', text: 'Bu rapor için önce ilgili tanımı ekleyin.' });
+      } else if (reportUI.type === 'sheet') paper = paperSheet();
+      else if (reportUI.type === 'teacherSummary') paper = paperTeacherSummary();
+      else if (reportUI.type === 'extra') paper = paperExtra();
+      else paper = paperSummary();
+
+      const selectable = ['class', 'teacher', 'room'].includes(reportUI.type);
+      return `<section class="view" data-view="reports">
+        ${head('Raporlar', 'El programları, çarşaf listeler ve özet çıktıları', `<button class="btn btn-primary" data-print>${icon('printer')} Yazdır</button>`, 'Sistem')}
+        <div class="report-layout">
+          <div class="report-types">${types}</div>
+          <div class="paper-wrap">
+            ${selectable ? `<div class="paper-toolbar">
+              <span class="pill"><span class="dot"></span>${reportUI.type === 'class' ? 'Sınıf' : reportUI.type === 'teacher' ? 'Öğretmen' : 'Derslik'}</span>
+              <select class="select" data-report-entity>${reportEntityList().map((x) => `<option value="${x.id}" ${entity && x.id === entity.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+              ${!reportEntityList().length ? '<span class="faint" style="font-size:11px">Kayıt yok</span>' : ''}
+            </div>` : reportUI.type === 'teacherSummary' ? `<div class="paper-toolbar">
+              <span class="pill"><span class="dot"></span>Tarih Aralığı</span>
+              <input class="input" type="date" data-range-from value="${esc(reportUI.range.from)}" style="height:34px;width:auto" />
+              <span class="faint">–</span>
+              <input class="input" type="date" data-range-to value="${esc(reportUI.range.to)}" style="height:34px;width:auto" />
+              <button class="btn btn-ghost btn-sm" data-range-clear>${icon('refresh')} Tümü</button>
+            </div>` : ''}
+            <div data-paper>${paper}</div>
+          </div>
+        </div>
+      </section>`;
+    },
+    bind(root) {
+      root.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => {
+        reportUI.type = b.dataset.type;
+        N.app.renderCurrent();
+      }));
+      const sel = root.querySelector('[data-report-entity]');
+      if (sel) sel.addEventListener('change', () => {
+        reportUI.entity[reportUI.type] = sel.value;
+        N.app.renderCurrent();
+      });
+      const rf = root.querySelector('[data-range-from]');
+      const rt = root.querySelector('[data-range-to]');
+      if (rf) rf.addEventListener('change', () => { reportUI.range.from = rf.value; N.app.renderCurrent(); });
+      if (rt) rt.addEventListener('change', () => { reportUI.range.to = rt.value; N.app.renderCurrent(); });
+      const rc = root.querySelector('[data-range-clear]');
+      if (rc) rc.addEventListener('click', () => { reportUI.range = { from: '', to: '' }; N.app.renderCurrent(); });
+      root.querySelector('[data-print]').addEventListener('click', () => {
+        const paper = root.querySelector('.paper');
+        if (!paper) return ui.toast('Yazdırılacak içerik yok', '', 'warn');
+        let area = document.getElementById('print-area');
+        if (!area) { area = document.createElement('div'); area.id = 'print-area'; document.body.appendChild(area); }
+        area.innerHTML = paper.outerHTML;
+        fitSheetPrint(area);
+        let st = document.getElementById('page-orient');
+        if (!st) { st = document.createElement('style'); st.id = 'page-orient'; document.head.appendChild(st); }
+        const landscape = reportUI.type === 'sheet';
+        st.textContent = `@media print { @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: ${landscape ? '8mm' : '12mm'}; } }`;
+        window.print();
+        setTimeout(() => { area.innerHTML = ''; }, 400);
+      });
+    }
+  };
+
+  N.reportsFocus = (type, id) => {
+    if (!['class', 'teacher', 'room'].includes(type)) return;
+    reportUI.type = type;
+    reportUI.entity[type] = id;
+  };
+
+  /* =====================================================
+     AYARLAR
+     ===================================================== */
+  const ACCENTS = [
+    { id: 'aurora', name: 'Aurora', c: 'linear-gradient(135deg,#22d3ee,#8b5cf6,#e879f9)' },
+    { id: 'magma', name: 'Magma', c: 'linear-gradient(135deg,#fb7185,#f59e0b,#e879f9)' },
+    { id: 'emerald', name: 'Zümrüt', c: 'linear-gradient(135deg,#a3e635,#22d3ee,#34d399)' },
+    { id: 'sapphire', name: 'Safir', c: 'linear-gradient(135deg,#60a5fa,#22d3ee,#818cf8)' }
+  ];
+
+  function scheduleNote(st) {
+    try {
+      const day = N.schedule.day(st);
+      const labels = N.schedule.labels(st);
+      const first = labels[0] ? labels[0].start : '—';
+      const last = labels[labels.length - 1] ? labels[labels.length - 1].end : '—';
+      const lunch = day.flow.find((x) => x.kind === 'lunch');
+      const evx = day.flow.find((x) => x.kind === 'evening');
+      const parts = [`${labels.length} seans · ${first}–${last}`, `Ders ${day.lesson} dk`];
+      if (day.brk > 0) parts.push(`Mola ${day.brk} dk`);
+      if (lunch) parts.push(`Öğle ${N.schedule.fmt(lunch.start)}–${N.schedule.fmt(lunch.end)}`);
+      if (evx) parts.push(`Akşam ${N.schedule.fmt(evx.start)}–${N.schedule.fmt(evx.end)}`);
+      parts.push(day.manual ? 'manuel saatler' : 'otomatik yerleşim');
+      return parts.join(' · ');
+    } catch { return ''; }
+  }
+
+  N.views.settings = {
+    render() {
+      const s = store.state;
+      const days = N.DAYS;
+      const g = s.settings.guidance || {};
+      const cfg = s.settings;
+      const manual = N.schedule.validSlots(cfg);
+      const hours = Number(cfg.hoursPerDay) || 8;
+      const ev = cfg.evening || {};
+      const evOn = (Number(ev.after) || 0) > 0;
+      const evPos = Number(ev.after) || Number(ev.pos) || 5;
+      const lunchAfter = Number(cfg.lunchAfter) || 0;
+      const slotOpts = (sel, zeroLabel) =>
+        (zeroLabel ? `<option value="0" ${sel === 0 ? 'selected' : ''}>${zeroLabel}</option>` : '') +
+        Array.from({ length: hours }, (_, i) => `<option value="${i + 1}" ${sel === i + 1 ? 'selected' : ''}>${i + 1}. seansın ardından</option>`).join('');
+      const timeline = N.schedule.day(cfg).flow.map((f) => {
+        const dur = f.end - f.start;
+        if (f.kind === 'lesson') {
+          return `<div class="tl-node">
+            <span class="tl-dot">${f.hour + 1}</span>
+            <div class="tl-card">
+              <div class="tl-meta"><b>${f.hour + 1}. Seans</b><small>${dur} dk</small><span class="tl-chip ${manual ? 'man' : 'auto'}">${manual ? 'manuel' : 'otomatik'}</span></div>
+              <div class="tl-times">
+                <label class="tl-time"><span>Başlangıç</span><input type="time" data-slot="${f.hour}" data-part="start" value="${N.schedule.fmt(f.start)}" /></label>
+                <span class="tl-arrow">${icon('arrow')}</span>
+                <label class="tl-time"><span>Bitiş</span><input type="time" data-slot="${f.hour}" data-part="end" value="${N.schedule.fmt(f.end)}" /></label>
+              </div>
+            </div>
+          </div>`;
+        }
+        if (f.kind === 'lunch' || f.kind === 'evening') {
+          const isEv = f.kind === 'evening';
+          return `<div class="tl-gap ${isEv ? 'evening' : 'lunch'}">
+            <span class="tl-gap-dot">${icon(isEv ? 'moon' : 'sun')}</span>
+            <div class="tl-gap-card">
+              <b>${isEv ? 'Akşam Arası' : 'Öğle Arası'}</b>
+              <span class="tl-gap-time">${N.schedule.fmt(f.start)} – ${N.schedule.fmt(f.end)}</span>
+              <span class="gap-dur">${dur} dk</span>
+            </div>
+          </div>`;
+        }
+        if (dur <= 0) return '';
+        return `<div class="tl-gap"><span class="tl-gap-dot"></span><div class="tl-gap-card thin"><span>${dur} dk mola</span></div></div>`;
+      }).join('');
+      return `<section class="view" data-view="settings">
+        ${head('Ayarlar', 'Kurum bilgileri, zaman yapısı, görünüm ve veri yönetimi', '', 'Sistem')}
+        <div class="settings-grid">
+          <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('cap')} Kurum Bilgileri</div></div>
+            <div class="field" style="margin-bottom:14px"><label>Kurum Adı</label><input class="input" data-setting="school" value="${esc(s.settings.school)}" /></div>
+            <div class="field"><label>Eğitim Öğretim Yılı</label><input class="input" data-setting="year" value="${esc(s.settings.year)}" /></div>
+          </div>
+
+          <div class="card panel panel-zaman">
+            <div class="panel-head">
+              <div class="panel-title">${icon('clock')} Zaman Yapısı</div>
+              <span class="mode-badge ${manual ? 'man' : 'auto'}">${manual ? 'MANUEL' : 'OTOMATİK'}</span>
+            </div>
+
+            <div class="rhythm-card">
+              <div class="rhythm-item main">
+                <span class="rhythm-label">Gün başlangıcı</span>
+                <input class="time-big" type="time" data-setting="dayStart" value="${esc(cfg.dayStart || '08:30')}" />
+              </div>
+              <div class="rhythm-item">
+                <span class="rhythm-label">Ders süresi</span>
+                <div class="num-unit"><input class="input" type="number" min="10" max="120" step="5" data-setting="lessonMin" value="${Number(cfg.lessonMin) || 40}" /><span>dk</span></div>
+              </div>
+              <div class="rhythm-item">
+                <span class="rhythm-label">Mola</span>
+                <div class="num-unit"><input class="input" type="number" min="0" max="60" step="5" data-setting="breakMin" value="${Number(cfg.breakMin) || 0}" /><span>dk</span></div>
+              </div>
+            </div>
+
+            <div class="aralar">
+              <div class="aralar-row">
+                <span class="ar-icon sun">${icon('sun')}</span>
+                <div class="ar-info"><b>Öğle arası</b><small>Seansları öğle molasıyla böler</small></div>
+                <select class="select sel-sm" data-setting="lunchAfter">${slotOpts(lunchAfter, 'Yok')}</select>
+                <div class="num-unit"><input class="input" type="number" min="0" max="180" step="5" data-setting="lunchMin" value="${Number(cfg.lunchMin) || 30}" ${lunchAfter ? '' : 'disabled'} /><span>dk</span></div>
+              </div>
+              <div class="aralar-row">
+                <span class="ar-icon moon">${icon('moon')}</span>
+                <div class="ar-info"><b>Akşam arası</b><small>Akşam programında seansları bölen mola</small></div>
+                <label class="switch"><input type="checkbox" data-ev ${evOn ? 'checked' : ''} /><span></span></label>
+                <select class="select sel-sm" data-setting="eveningAfter" ${evOn ? '' : 'disabled'}>${slotOpts(evPos, null)}</select>
+                <div class="num-unit"><input class="input" type="number" min="0" max="180" step="5" data-setting="eveningMin" value="${Number(ev.min) || 20}" ${evOn ? '' : 'disabled'} /><span>dk</span></div>
+              </div>
+            </div>
+
+            <div class="tl-head"><span>SEANS SAATLERİ</span><small>${manual ? 'elle düzenlendi' : 'ilk saati girin — diğerleri otomatik yerleşir'}</small></div>
+            <div class="timeline">${timeline}</div>
+            <div class="tl-actions">
+              <button class="btn btn-ghost btn-sm" data-auto-calc>${icon('refresh')} Otomatik Hesapla</button>
+              <span class="tl-hint">${manual ? 'Ritmi değiştirip yeniden hesaplamak için Otomatik Hesapla’ya basın.' : 'Bir seansın saatini değiştirin — sonrakiler kendiliğinden yerleşir.'}</span>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-info"><b>Günlük ders saati</b><small>Programın bir günde kaç saat süreceğini belirler.</small></div>
+              <div class="stepper" data-stepper="hoursPerDay"><button data-step="-1">−</button><span class="val">${s.settings.hoursPerDay}</span><button data-step="1">+</button></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Sınıf günlük limiti</b><small>Yeni sınıflar için varsayılan günlük ders sınırı.</small></div>
+              <div class="stepper" data-stepper="classDailyMax"><button data-step="-1">−</button><span class="val">${s.settings.classDailyMax}</span><button data-step="1">+</button></div>
+            </div>
+            <div class="setting-row" style="align-items:flex-start">
+              <div class="setting-info"><b>Aktif günler</b><small>Program ${s.settings.activeDays} gün üzerine kurulu. Gün eklemek için tıklayın.</small></div>
+              <div class="day-chips">${days.map((d, i) => `<button class="day-chip ${i < s.settings.activeDays ? 'on' : ''}" data-day="${i}">${esc(N.DAYS_SHORT[i] || d.slice(0, 3))}</button>`).join('')}</div>
+            </div>
+            <div class="form-note" id="schedulePreview">${scheduleNote(s.settings)}</div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('users')} Rehberlik Dersi</div></div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Rehberlik aktif</b><small>Belirlenen saat tüm sınıflarda rehberlik olarak ayrılır; otomatik planlama ve elle yerleştirme o saate ders koymaz.</small></div>
+              <span class="switch"><input type="checkbox" data-guidance="enabled" ${g.enabled ? 'checked' : ''}><span></span></span>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Dersin adı</b><small>Program tablosunda görünecek başlık.</small></div>
+              <input class="input" data-guidance="name" value="${esc(g.name || 'Rehberlik')}" ${g.enabled ? '' : 'disabled'} />
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Gün</b><small>Rehberliğin yapılacağı gün.</small></div>
+              <select class="select" data-guidance="day" ${g.enabled ? '' : 'disabled'}>
+                ${days.slice(0, s.settings.activeDays).map((d, i) => `<option value="${i}" ${Number(g.day) === i ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Saat</b><small>Hangi ders saati (1 = ilk saat).</small></div>
+              <select class="select" data-guidance="hour" ${g.enabled ? '' : 'disabled'}>
+                ${Array.from({ length: s.settings.hoursPerDay }, (_, i) => `<option value="${i}" ${Number(g.hour) === i ? 'selected' : ''}>${i + 1}. saat</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('palette')} Görünüm</div></div>
+            <div class="setting-row" style="padding-top:0">
+              <div class="setting-info"><b>Tema</b><small>Açık gündüz teması ya da neon gece.</small></div>
+              <div class="choice-row">
+                <button class="choice ${s.settings.theme === 'dark' ? 'active' : ''}" data-theme-opt="dark">${icon('moon')} Gece</button>
+                <button class="choice ${s.settings.theme !== 'dark' ? 'active' : ''}" data-theme-opt="light">${icon('sun')} Gündüz</button>
+              </div>
+            </div>
+            <div class="setting-info" style="margin:14px 0 12px"><b>Vurgu paleti</b><small>Arayüzün ışıltı rengi.</small></div>
+            <div class="swatches">
+              ${ACCENTS.map((a) => `<button class="swatch ${s.settings.accent === a.id ? 'active' : ''}" data-accent="${a.id}" title="${a.name}" style="background:${a.c};color:${a.c};width:38px;height:38px;border-radius:11px"></button>`).join('')}
+            </div>
+            <div class="form-note" style="margin-top:10px">${ACCENTS.find((a) => a.id === s.settings.accent)?.name || 'Aurora'} paleti aktif.</div>
+
+            <div class="setting-info" style="margin:18px 0 10px"><b>Logo</b><small>Sol panelde yuvarlak olarak gösterilir; tıklayınca panel açılır / kapanır.</small></div>
+            <div class="logo-row">
+              <div class="logo-preview shape-${s.settings.logoShape === 'rect' ? 'rect' : 'circle'}">
+                ${s.settings.logo ? `<img src="${s.settings.logo}" alt="Logo ön izleme" />` : icon('logo')}
+              </div>
+              <div class="logo-actions">
+                <button class="btn btn-ghost btn-sm" data-logo-pick>${icon('upload')} Dosya Seç</button>
+                ${s.settings.logo ? `<button class="btn btn-ghost btn-sm" data-logo-clear>${icon('trash')} Kaldır</button>` : ''}
+                <input type="file" accept="image/*" data-logo-file hidden />
+              </div>
+            </div>
+            <div class="choice-row" style="margin-top:10px">
+              <button class="choice ${s.settings.logoShape !== 'rect' ? 'active' : ''}" data-logo-shape="circle">Daire</button>
+              <button class="choice ${s.settings.logoShape === 'rect' ? 'active' : ''}" data-logo-shape="rect">Dikdörtgen</button>
+            </div>
+            <div class="form-note" style="margin-top:8px">PNG, JPG veya SVG yükleyebilirsiniz · Önerilen: 512×512</div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('table')} WhatsApp Gönderim</div></div>
+            <div class="setting-info" style="margin-bottom:10px"><b>WhatsApp Business API</b><small>PDF'leri numaraya otomatik göndermek için Meta işletme hesabı bilgileri. Bilgiler yalnızca bu cihazda saklanır.</small></div>
+            <div class="field" style="margin-bottom:12px"><label>Erişim Anahtarı (Access Token)</label><input class="input" type="password" data-setting="waToken" value="${esc(s.settings.waToken || '')}" placeholder="EAAG..." /></div>
+            <div class="field"><label>Telefon Numarası ID</label><input class="input" data-setting="waPhoneId" value="${esc(s.settings.waPhoneId || '')}" placeholder="123456789012345" /></div>
+            <div class="form-note" style="margin-top:8px">Meta for Developers → WhatsApp Business platformundan alınır. Alıcı numarası ülke koduyla (ör. 90555…) yazılmalıdır.</div>
+          </div>
+
+          <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('db')} Veri Yönetimi</div></div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Yedek al</b><small>Tüm verileri JSON dosyası olarak dışa aktarır.</small></div>
+              <button class="btn btn-ghost btn-sm" data-export>${icon('download')} Dışa Aktar</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Yedekten yükle</b><small>Daha önce alınan bir yedeği geri yükler.</small></div>
+              <button class="btn btn-ghost btn-sm" data-import>${icon('upload')} İçe Aktar</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><b>Otomatik kayıt</b><small>Her değişiklik anında yerel diske yazılır.</small></div>
+              <span class="pill lime"><span class="dot"></span>Aktif</span>
+            </div>
+          </div>
+
+          <div class="card panel danger-zone span-2">
+            <div class="panel-head"><div class="panel-title">${icon('alert')} Tehlikeli Bölge</div></div>
+            <div class="setting-row" style="padding-top:0">
+              <div class="setting-info"><b>Çalışma alanını sıfırla</b><small>Tüm ders, öğretmen, sınıf, derslik ve program verileri silinir; örnek veri yeniden yüklenir.</small></div>
+              <button class="btn btn-danger btn-sm" data-reset>${icon('refresh')} Sıfırla</button>
+            </div>
+          </div>
+
+          <div class="card panel span-2">
+            <div class="about-card">
+              <div class="about-mark">${s.settings.logo ? `<img src="${s.settings.logo}" alt="Logo" />` : icon('logo')}</div>
+              <div><h4>AKS</h4><p>Haftalık ders dağıtım stüdyosu · v1.0.0 · Electron üzerinde yerel çalışır.</p></div>
+              <div class="spacer"></div>
+              <span class="pill accent"><span class="dot"></span>Ultra Edition</span>
+            </div>
+          </div>
+        </div>
+      </section>`;
+    },
+    bind(root) {
+      const s = store.state;
+      const SCHED_KEYS = ['dayStart', 'lessonMin', 'breakMin', 'lunchAfter', 'lunchMin', 'eveningAfter', 'eveningMin'];
+      root.querySelectorAll('[data-setting]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const key = inp.dataset.setting;
+          const isNum = ['lessonMin', 'breakMin', 'lunchAfter', 'lunchMin', 'eveningAfter', 'eveningMin'].includes(key);
+          let val;
+          if (isNum) {
+            const min = key === 'lessonMin' ? 10 : 0;
+            const max = key === 'lessonMin' ? 120 : key === 'breakMin' ? 60 : key === 'lunchAfter' || key === 'eveningAfter' ? 14 : 180;
+            val = N.util.clamp(parseInt(inp.value, 10) || 0, min, max);
+            inp.value = val;
+          } else if (key === 'dayStart') {
+            val = /^\d{1,2}:\d{2}$/.test(inp.value.trim()) ? inp.value.trim() : '08:30';
+            inp.value = val;
+          } else {
+            val = inp.value.trim() || (key === 'school' ? 'Kurumum' : '');
+          }
+          const hadManual = !!store.state.settings.slots;
+          store.mutate((st) => {
+            if (key === 'eveningAfter') {
+              st.settings.evening = Object.assign({ after: 0, min: 20, pos: 5 }, st.settings.evening || {});
+              st.settings.evening.after = val;
+              st.settings.evening.pos = val;
+            } else if (key === 'eveningMin') {
+              st.settings.evening = Object.assign({ after: 0, min: 20, pos: 5 }, st.settings.evening || {});
+              st.settings.evening.min = val;
+            } else {
+              st.settings[key] = val;
+            }
+          }, { silent: true });
+          if (SCHED_KEYS.includes(key)) {
+            N.app.renderCurrent();
+            if (hadManual) ui.toast('Ritim güncellendi', 'Manuel seans saatleri korunuyor — Otomatik Hesapla’ya basın.', 'info');
+            else ui.toast('Zaman yapısı güncellendi', scheduleNote(store.state.settings), 'success');
+          } else {
+            const note = root.querySelector('#schedulePreview');
+            if (note) note.textContent = scheduleNote(store.state.settings);
+            N.app.refreshChrome();
+            ui.toast('Ayar kaydedildi', key === 'school' ? val : '', 'success');
+          }
+        });
+      });
+
+      const evSw = root.querySelector('[data-ev]');
+      if (evSw) evSw.addEventListener('change', () => {
+        const on = evSw.checked;
+        store.mutate((st) => {
+          const e2 = Object.assign({ after: 0, min: 20, pos: 5 }, st.settings.evening || {});
+          e2.after = on ? N.util.clamp(e2.pos || 5, 1, Number(st.settings.hoursPerDay) || 8) : 0;
+          st.settings.evening = e2;
+        }, { silent: true });
+        N.app.renderCurrent();
+        const e2 = store.state.settings.evening || {};
+        ui.toast(on ? 'Akşam arası eklendi' : 'Akşam arası kaldırıldı',
+          on ? `${e2.after}. seansın ardından · ${e2.min} dk` : '', 'success');
+      });
+
+      const autoBtn = root.querySelector('[data-auto-calc]');
+      if (autoBtn) autoBtn.addEventListener('click', () => {
+        const had = !!store.state.settings.slots;
+        store.mutate((st) => { st.settings.slots = null; }, { silent: true });
+        N.app.renderCurrent();
+        ui.toast('Seans saatleri otomatik hesaplandı',
+          had ? 'Manuel saatler kaldırıldı, ritimden yeniden türetildi' : scheduleNote(store.state.settings), 'success');
+      });
+
+      root.querySelectorAll('[data-slot]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const h = parseInt(inp.dataset.slot, 10);
+          const part = inp.dataset.part;
+          const base = store.state.settings;
+          const hours = Number(base.hoursPerDay) || 8;
+          const val = String(inp.value || '').trim();
+          if (!/^\d{1,2}:\d{2}$/.test(val)) { N.app.renderCurrent(); return; }
+          const sl = N.schedule.validSlots(base)
+            ? JSON.parse(JSON.stringify(base.slots))
+            : N.schedule.autoSlots(base);
+          if (h < 0 || h >= sl.length) return;
+          const lesson = N.util.clamp(Number(base.lessonMin) || 40, 10, 120);
+          let msg;
+          if (part === 'start') {
+            const prevEnd = h > 0 ? N.schedule.toMin(sl[h - 1].end) : 0;
+            const s0 = Math.max(N.schedule.toMin(val), prevEnd);
+            sl[h] = { start: N.schedule.fmt(s0), end: N.schedule.fmt(s0 + lesson) };
+            let cur = s0 + lesson;
+            for (let i = h + 1; i < hours; i++) {
+              const gap = N.schedule.rhythmGap(base, i - 1);
+              sl[i] = { start: N.schedule.fmt(cur + gap), end: N.schedule.fmt(cur + gap + lesson) };
+              cur = cur + gap + lesson;
+            }
+            msg = h === 0 ? 'Gün başlangıcı güncellendi — tüm seanslar yerleşti' : `${h + 1}. seans güncellendi — sonrakiler yerleşti`;
+          } else {
+            const s0 = N.schedule.toMin(sl[h].start);
+            let e0 = N.schedule.toMin(val);
+            if (e0 <= s0 + 4) e0 = s0 + 10;
+            if (h < hours - 1) e0 = Math.min(e0, N.schedule.toMin(sl[h + 1].start));
+            sl[h] = { start: N.schedule.fmt(s0), end: N.schedule.fmt(e0) };
+            msg = `${h + 1}. seans ${sl[h].start} – ${sl[h].end}`;
+          }
+          if (!N.schedule.validSlots(Object.assign({}, base, { slots: sl }))) {
+            N.app.renderCurrent();
+            return ui.toast('Saat reddedildi', 'Seanslar birbiriyle çakışamaz.', 'warn');
+          }
+          store.mutate((st) => {
+            st.settings.slots = sl;
+            if (part === 'start' && h === 0) st.settings.dayStart = sl[0].start;
+          }, { silent: true });
+          N.app.renderCurrent();
+          ui.toast('Seans saati güncellendi', msg, 'success');
+        });
+      });
+
+      root.querySelectorAll('[data-guidance]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const key = inp.dataset.guidance;
+          let val;
+          if (key === 'enabled') val = inp.checked;
+          else if (key === 'name') val = (inp.value || '').trim() || 'Rehberlik';
+          else if (key === 'day') val = N.util.clamp(parseInt(inp.value, 10) || 0, 0, store.state.settings.activeDays - 1);
+          else val = N.util.clamp(parseInt(inp.value, 10) || 0, 0, store.state.settings.hoursPerDay - 1);
+          store.mutate((st) => {
+            st.settings.guidance = Object.assign({ enabled: false, name: 'Rehberlik', day: 4, hour: 7 }, st.settings.guidance || {});
+            st.settings.guidance[key] = val;
+          }, { silent: true });
+          if (key === 'enabled') {
+            N.app.renderCurrent();
+            ui.toast(val ? 'Rehberlik aktif' : 'Rehberlik kapatıldı', val ? `${(store.state.settings.guidance || {}).name} · ${N.DAYS[store.state.settings.guidance.day] || ''} ${store.state.settings.guidance.hour + 1}. saat` : '', 'success');
+          } else {
+            ui.toast('Rehberlik ayarı kaydedildi', '', 'success');
+          }
+        });
+      });
+
+      root.querySelectorAll('[data-stepper]').forEach((box) => {
+        const key = box.dataset.stepper;
+        box.querySelectorAll('[data-step]').forEach((btn) => btn.addEventListener('click', () => {
+          const delta = parseInt(btn.dataset.step, 10);
+          const cur = store.state.settings[key];
+          const next = N.util.clamp(cur + delta, key === 'hoursPerDay' ? 4 : 4, key === 'hoursPerDay' ? 14 : 14);
+          if (next === cur) return;
+          if (key === 'hoursPerDay' && delta < 0) {
+            const maxHour = store.state.placements.reduce((m, p) => Math.max(m, p.hour), -1);
+            if (next <= maxHour) return ui.toast('Önce yerleşimleri azaltın', `${maxHour + 1}. saatte dersler var.`, 'warn');
+          }
+          box.querySelector('.val').textContent = next;
+          store.mutate((st) => {
+            st.settings[key] = next;
+            if (key === 'hoursPerDay') st.settings.slots = null;
+          }, { silent: true });
+          if (key === 'hoursPerDay') N.app.renderCurrent();
+        }));
+      });
+
+      root.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => {
+        const idx = parseInt(b.dataset.day, 10);
+        const count = idx + 1;
+        if (count === store.state.settings.activeDays) return;
+        if (count < store.state.settings.activeDays) {
+          const maxDay = store.state.placements.reduce((m, p) => Math.max(m, p.day), -1);
+          if (count <= maxDay) return ui.toast('Önce yerleşimleri azaltın', `${maxDay + 1}. günde dersler var.`, 'warn');
+        }
+        store.mutate((st) => { st.settings.activeDays = count; }, { silent: true });
+        N.app.renderCurrent();
+        ui.toast('Gün ayarı güncellendi', `${count} aktif gün`, 'success');
+      }));
+
+      root.querySelectorAll('[data-accent]').forEach((b) => b.addEventListener('click', () => {
+        const id = b.dataset.accent;
+        document.body.dataset.accent = id;
+        store.mutate((st) => { st.settings.accent = id; }, { silent: true });
+        root.querySelectorAll('[data-accent]').forEach((x) => x.classList.toggle('active', x === b));
+        ui.toast('Palet değişti', b.title, 'success');
+      }));
+
+      root.querySelectorAll('[data-theme-opt]').forEach((b) => b.addEventListener('click', () => {
+        const val = b.dataset.themeOpt;
+        document.body.dataset.theme = val;
+        store.mutate((st) => { st.settings.theme = val; }, { silent: true });
+        root.querySelectorAll('[data-theme-opt]').forEach((x) => x.classList.toggle('active', x === b));
+        ui.toast('Tema değişti', val === 'light' ? 'Gündüz' : 'Gece', 'success');
+      }));
+
+      /* --- Logo --- */
+      const logoFile = root.querySelector('[data-logo-file]');
+      const logoPick = root.querySelector('[data-logo-pick]');
+      if (logoPick && logoFile) {
+        logoPick.addEventListener('click', () => logoFile.click());
+        logoFile.addEventListener('change', () => {
+          const f = logoFile.files && logoFile.files[0];
+          if (!f) return;
+          if (!/^image\//.test(f.type)) return ui.toast('Geçersiz dosya', 'Bir görsel dosyası seçin.', 'warn');
+          const rd = new FileReader();
+          rd.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              /* 256px kareye sığdır — JSON küçük kalsın */
+              const size = 256;
+              const cv = document.createElement('canvas');
+              cv.width = size; cv.height = size;
+              const ctx = cv.getContext('2d');
+              const scale = Math.max(size / img.width, size / img.height);
+              const w = img.width * scale, h = img.height * scale;
+              ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+              const data = cv.toDataURL('image/png');
+              store.mutate((st) => { st.settings.logo = data; }, { silent: true });
+              N.app.renderAll();
+              ui.toast('Logo güncellendi', 'Sol panelde görünüyor.', 'success');
+            };
+            img.onerror = () => ui.toast('Logo okunamadı', 'Dosya bozuk olabilir.', 'error');
+            img.src = rd.result;
+          };
+          rd.readAsDataURL(f);
+        });
+      }
+      const logoClear = root.querySelector('[data-logo-clear]');
+      if (logoClear) logoClear.addEventListener('click', () => {
+        store.mutate((st) => { st.settings.logo = ''; }, { silent: true });
+        N.app.renderAll();
+        ui.toast('Logo kaldırıldı', '', 'success');
+      });
+      root.querySelectorAll('[data-logo-shape]').forEach((b) => b.addEventListener('click', () => {
+        const shape = b.dataset.logoShape;
+        store.mutate((st) => { st.settings.logoShape = shape; }, { silent: true });
+        root.querySelectorAll('[data-logo-shape]').forEach((x) => x.classList.toggle('active', x === b));
+        root.querySelectorAll('.logo-preview').forEach((el) => {
+          el.className = `logo-preview shape-${shape === 'rect' ? 'rect' : 'circle'}`;
+        });
+        N.app.refreshChrome();
+        ui.toast('Logo şekli değişti', shape === 'rect' ? 'Dikdörtgen' : 'Daire', 'success');
+      }));
+
+      root.querySelector('[data-export]').addEventListener('click', async () => {
+        const data = JSON.parse(JSON.stringify(store.state));
+        if (window.noctis) {
+          const ok = await window.noctis.exportBackup(data);
+          if (ok) ui.toast('Yedek kaydedildi', '', 'success');
+        } else {
+          const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'noctis-yedek.json';
+          a.click();
+          URL.revokeObjectURL(a.href);
+          ui.toast('Yedek indirildi', '', 'success');
+        }
+      });
+
+      root.querySelector('[data-import]').addEventListener('click', async () => {
+        if (!window.noctis) return ui.toast('Bu özellik masaüstü uygulamasında kullanılabilir', '', 'warn');
+        const data = await window.noctis.importBackup();
+        if (!data) return;
+        if (data.__error) return ui.toast('Yedek okunamadı', data.__error, 'error');
+        if (!data.meta || !Array.isArray(data.lessons)) return ui.toast('Geçersiz yedek', 'Dosya AKS yedeği gibi görünmüyor.', 'error');
+        const ok = await ui.confirm({ title: 'Yedek geri yüklensin mi?', html: 'Mevcut veriler yedekteki verilerle değiştirilecek.', confirmText: 'Geri Yükle' });
+        if (!ok) return;
+        store.state = Object.assign(N.seed(), data);
+        store.state.settings = Object.assign(N.seed().settings, data.settings || {});
+        document.body.dataset.accent = store.state.settings.accent || 'aurora';
+        store.saveSoon();
+        store.notify();
+        N.app.refreshChrome();
+        ui.toast('Yedek geri yüklendi', '', 'success');
+      });
+
+      root.querySelector('[data-reset]').addEventListener('click', async () => {
+        const ok = await ui.confirm({
+          title: 'Her şey sıfırlansın mı?',
+          html: 'Tüm <b>ders, öğretmen, sınıf, derslik, atama ve yerleşimler</b> silinip örnek veri yeniden yüklenecek.<br><br><span class="warn">Bu işlem geri alınamaz.</span>',
+          confirmText: 'Sıfırla'
+        });
+        if (!ok) return;
+        store.reset(true);
+        document.body.dataset.accent = store.state.settings.accent || 'aurora';
+        N.app.refreshChrome();
+        ui.toast('Çalışma alanı sıfırlandı', '', 'success');
+      });
+    }
+  };
+})();

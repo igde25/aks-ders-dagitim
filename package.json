@@ -1,0 +1,45 @@
+{
+  "name": "noctis",
+  "productName": "AKS",
+  "version": "1.0.0",
+  "description": "Haftalık ders dağıtım stüdyosu",
+  "main": "src/main.js",
+  "author": "AKS",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "package": "electron-packager . AKS --platform=win32 --arch=x64 --icon=build/icon.ico --out=dist --overwrite --asar --app-version=1.0.0 --win32metadata.CompanyName=AKS --win32metadata.FileDescription=AKS Ders Dagıtım Studyosu",
+    "portable": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.noctis.app",
+    "productName": "AKS",
+    "artifactName": "AKS-Portable-${version}.${ext}",
+    "directories": {
+      "output": "dist-portable"
+    },
+    "files": [
+      "src/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "xlsx": "^0.18.5"
+  }
+}
