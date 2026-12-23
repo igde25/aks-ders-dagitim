@@ -60,6 +60,16 @@
 
       const counts = {};
       s.placements.forEach((p) => { counts[p.day + '-' + p.hour] = (counts[p.day + '-' + p.hour] || 0) + 1; });
+      const cellLes = {};
+      s.placements.forEach((p) => {
+        const a = store.assignment(p.assignmentId);
+        const les = a ? store.lesson(a.lessonId) : null;
+        if (!les) return;
+        const k = p.day + '-' + p.hour;
+        const arr = cellLes[k] = cellLes[k] || [];
+        const nm = les.short || les.name;
+        if (!arr.includes(nm)) arr.push(nm);
+      });
       const maxCount = Math.max(1, ...Object.values(counts));
       let heat = `<div class="heatmap" style="grid-template-columns:34px repeat(${days.length}, 1fr)">`;
       heat += `<div></div>` + days.map((d, i) => `<div class="heat-head">${esc(N.DAYS_SHORT[i] || d.slice(0, 3))}</div>`).join('');
@@ -68,7 +78,8 @@
         for (let d = 0; d < days.length; d++) {
           const c = counts[d + '-' + h] || 0;
           const level = c === 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((c / maxCount) * 4)));
-          heat += `<div class="heat-cell" data-level="${level}" title="${esc(days[d])} · ${h + 1}. saat · ${c} ders"></div>`;
+          const list = cellLes[d + '-' + h] || [];
+          heat += `<div class="heat-cell" data-level="${level}" title="${esc(days[d])} · ${h + 1}. saat · ${list.join(', ') || c + ' ders'}">${list.slice(0, 3).map((n) => `<i>${esc(n)}</i>`).join('')}${list.length > 3 ? `<i>+${list.length - 3}</i>` : ''}</div>`;
         }
       }
       heat += `</div>

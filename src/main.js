@@ -690,7 +690,7 @@ if (!gotLock) {
         const ts = now.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
           now.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
         const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><style>${css}</style>
-          <style>body{background:#fff;margin:0;padding:0} .paper{box-shadow:none;border-radius:0;min-height:0;margin:0 auto} .stamp{display:none}
+          <style>body{background:#fff;margin:0;padding:0} .paper{box-shadow:none;border-radius:0;min-height:0;margin:0 auto} .paper + .paper{break-before:page;page-break-before:always} .stamp{display:none}
             .pdf-ts{position:fixed;left:0;bottom:0;z-index:9;font:10px/1.4 "Segoe UI",Arial,sans-serif;color:#8b8b8b;letter-spacing:0.06em;font-variant-numeric:tabular-nums}
           </style>
           </head><body data-theme="light">${o.html || ''}<div class="pdf-ts">${ts}</div></body></html>`;

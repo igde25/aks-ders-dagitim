@@ -1709,6 +1709,7 @@
   const reportUI = { type: 'class', entity: { class: null, teacher: null, room: null }, range: { from: '', to: '' } };
   /* Raporlar · toplu gönderim seçimi (öğretmen id'leri + "ad|ders" anahtarları) */
   const sendUI = { teachers: new Set(), oto: new Set() };
+  const foldUI = { birebir: false, send: false };
 
   const REPORT_TYPES = [
     { id: 'sheet', name: 'Çarşaf Ders Programı', sub: 'Tüm öğretmenler · gün × saat', ic: 'table' },
@@ -2247,8 +2248,8 @@
         <div class="panel-sub" style="padding:14px">Birebir kaydı yok. Tanımlar → Birebir Listesi'nden Google Sheet çekin ya da kayıt ekleyin.</div>
       </div>`;
     }
-    return `<div class="card" style="margin-top:16px">
-      <div class="panel-head"><div class="panel-title">${icon('link')} Birebir</div><span class="pill accent">${rows.length} kart</span><span class="panel-sub">PDF indir veya doğrudan WhatsApp'tan gönder</span></div>
+    return `<div class="card ${foldUI.birebir ? 'folded' : ''}" style="margin-top:16px">
+      <div class="panel-head"><div class="panel-title">${icon('link')} Birebir</div><span class="pill accent">${rows.length} kart</span><span class="panel-sub">PDF indir veya doğrudan WhatsApp'tan gönder</span><button class="panel-collapse" data-fold="birebir" title="Daralt / genişlet"></button></div>
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Öğrenci</th><th>Ders</th><th>Süre</th><th>Sınıf</th><th>Kredi</th><th>Telefon</th><th style="text-align:right">İşlem</th></tr></thead>
         <tbody>${rows.map((r) => {
@@ -2291,7 +2292,7 @@
       <span class="send-tile-body"><b>${esc(title)}</b><small>${esc(sub)}</small></span>
       ${warn ? `<span class="send-warn" title="Telefon kayıtlı değil">${icon('alert')}</span>` : ''}
     </button>`;
-    return `<div class="card panel send-card">
+    return `<div class="card panel send-card ${foldUI.send ? 'folded' : ''}">
       <div class="send-head">
         <div class="send-head-title">
           <span class="send-head-ic">${icon('whatsapp')}</span>
@@ -2300,6 +2301,7 @@
         <div class="send-head-actions">
           <span class="send-count ${count ? 'on' : ''}" data-send-count data-total="${total}">${count} / ${total} seçili</span>
           <button class="btn btn-primary btn-sm" data-send-many ${count ? '' : 'disabled'}>${icon('whatsapp')} Seçilenlere Gönder</button>
+          <button class="panel-collapse" data-fold="send" title="Daralt / genişlet"></button>
         </div>
       </div>
       <div class="send-group">
@@ -2381,6 +2383,10 @@
     bind(root) {
       root.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => {
         reportUI.type = b.dataset.type;
+        N.app.renderCurrent();
+      }));
+      root.querySelectorAll('[data-fold]').forEach((b) => b.addEventListener('click', () => {
+        foldUI[b.dataset.fold] = !foldUI[b.dataset.fold];
         N.app.renderCurrent();
       }));
       const sel = root.querySelector('[data-report-entity]');
@@ -2608,7 +2614,7 @@
         if (dur <= 0) return '';
         return `<div class="tl-gap"><span class="tl-gap-dot"></span><div class="tl-gap-card thin"><span>${dur} dk mola</span></div></div>`;
       }).join('');
-      /* Öğretmen aylık ders toplamı · 2 tarih arası ay bazında */
+      /* Öğretmen aylık ders toplamı · yazılan haftalardan, 2 tarih arası */
       const monthNames = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
       const pad2 = (n) => String(n).padStart(2, '0');
       if (!monthUI.from || !monthUI.to) {
@@ -2622,21 +2628,30 @@
       const monthCols = [];
       if (!isNaN(rangeFrom) && !isNaN(rangeTo) && rangeTo >= rangeFrom) {
         for (let d = new Date(rangeFrom.getFullYear(), rangeFrom.getMonth(), 1); d <= rangeTo; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
-          const mStart = new Date(d.getFullYear(), d.getMonth(), 1);
-          const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0);
-          const a = mStart < rangeFrom ? rangeFrom : mStart;
-          const z = mEnd > rangeTo ? rangeTo : mEnd;
-          const days = Math.max(0, Math.round((z - a) / 86400000) + 1);
-          if (days > 0) monthCols.push({ label: monthNames[d.getMonth()].slice(0, 3) + ' ' + String(d.getFullYear()).slice(2), days });
+          monthCols.push({ key: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`, label: monthNames[d.getMonth()].slice(0, 3) + ' ' + String(d.getFullYear()).slice(2) });
         }
       }
+      /* Haftalar: geçmiş + gelecek kopyalar + bu hafta (canlı) */
+      const weekMap = new Map();
+      (s.weekHistory || []).forEach((h) => weekMap.set(h.weekStart, h.placements || []));
+      weekMap.set(N.util.weekKey(new Date()), s.placements || []);
+      const written = new Map();
+      weekMap.forEach((plc, wk) => {
+        const mk = wk.slice(0, 7);
+        plc.forEach((p) => {
+          const a = store.assignment(p.assignmentId);
+          if (!a || !a.teacherId) return;
+          const row = written.get(a.teacherId) || {};
+          row[mk] = (row[mk] || 0) + 1;
+          written.set(a.teacherId, row);
+        });
+      });
       const monthRows = (s.teachers || []).map((t) => {
-        const weekly = s.assignments.filter((a) => a.teacherId === t.id).reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
-        const vals = monthCols.map((c) => Math.round((weekly * c.days) / 7));
-        return { t, weekly, vals, total: vals.reduce((m, x) => m + x, 0) };
+        const w = written.get(t.id) || {};
+        const vals = monthCols.map((c) => w[c.key] || 0);
+        return { t, vals, total: vals.reduce((m, x) => m + x, 0) };
       }).sort((a, b) => b.total - a.total);
       const monthTotals = monthCols.map((c, i) => monthRows.reduce((m, x) => m + x.vals[i], 0));
-      const grandWeekly = monthRows.reduce((m, x) => m + x.weekly, 0);
       const grandTotal = monthTotals.reduce((m, x) => m + x, 0);
       const monthlyCard = `<div class="card panel" data-stab="veri">
         <div class="panel-head"><div class="panel-title">${icon('chart')} Öğretmen Aylık Ders Toplamı</div><span class="pill accent">${monthCols.length} ay</span></div>
@@ -2646,12 +2661,12 @@
           <input class="input" type="date" data-month-to value="${monthUI.to}" style="height:34px;width:auto" />
         </div>
         <div class="table-wrap"><table class="data-table mini">
-          <thead><tr><th>Öğretmen</th><th style="text-align:center">Haftalık</th>${monthCols.map((c) => `<th style="text-align:center">${c.label}<br><small style="font-weight:400;opacity:.7">${c.days} gün</small></th>`).join('')}<th style="text-align:center">Toplam</th></tr></thead>
-          <tbody>${monthRows.map((x) => `<tr><td>${esc(N.util.tname(x.t))}</td><td class="mono" style="text-align:center">${x.weekly}</td>${x.vals.map((v) => `<td class="mono" style="text-align:center"><b>${v}</b></td>`).join('')}<td class="mono" style="text-align:center">${x.total}</td></tr>`).join('') || '<tr><td colspan="3" class="faint">Öğretmen yok</td></tr>'}
-            <tr><td><b>Toplam</b></td><td class="mono" style="text-align:center"><b>${grandWeekly}</b></td>${monthTotals.map((v) => `<td class="mono" style="text-align:center"><b>${v}</b></td>`).join('')}<td class="mono" style="text-align:center"><b>${grandTotal}</b></td></tr>
+          <thead><tr><th>Öğretmen</th>${monthCols.map((c) => `<th style="text-align:center">${c.label}</th>`).join('')}<th style="text-align:center">Toplam</th></tr></thead>
+          <tbody>${monthRows.map((x) => `<tr><td>${esc(N.util.tname(x.t))}</td>${x.vals.map((v) => `<td class="mono" style="text-align:center"><b>${v}</b></td>`).join('')}<td class="mono" style="text-align:center">${x.total}</td></tr>`).join('') || '<tr><td colspan="2" class="faint">Öğretmen yok</td></tr>'}
+            <tr><td><b>Toplam</b></td>${monthTotals.map((v) => `<td class="mono" style="text-align:center"><b>${v}</b></td>`).join('')}<td class="mono" style="text-align:center"><b>${grandTotal}</b></td></tr>
           </tbody>
         </table></div>
-        <div class="form-note" style="margin-top:8px">Her ay için: haftalık ders saati × o ayın aralıktaki gün sayısı / 7.</div>
+        <div class="form-note" style="margin-top:8px">Yazılan haftalardan toplanır: her haftanın dersleri kendi ayına eklenir (2 hafta yazıldıysa 2 hafta; 3. hafta girilince o da eklenir).</div>
       </div>`;
 
       return `<section class="view" data-view="settings">
