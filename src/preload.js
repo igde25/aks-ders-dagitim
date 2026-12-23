@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('noctis', {
   waLiteStatus: () => ipcRenderer.invoke('wa-lite:status'),
   waLiteStart: () => ipcRenderer.invoke('wa-lite:start'),
   waLiteSendPdf: (opts) => ipcRenderer.invoke('wa-lite:sendPdf', opts),
+  waLiteGroups: () => ipcRenderer.invoke('wa-lite:groups'),
+  waLiteSendGroup: (opts) => ipcRenderer.invoke('wa-lite:sendGroup', opts),
   waLiteLogout: () => ipcRenderer.invoke('wa-lite:logout'),
   onWaLite: (cb) => {
     const h = (_e, d) => cb(d);

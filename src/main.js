@@ -69,7 +69,10 @@ let waLiteStarting = null;
 let waLitePending = null;
 
 function waLiteEmit(payload) {
-  if (win && !win.isDestroyed()) win.webContents.send('wa-lite:update', payload);
+  if (win && !win.isDestroyed()) {
+    const ls = (payload && payload.lastSend) || (waLite && waLite.lastSend) || null;
+    win.webContents.send('wa-lite:update', Object.assign({}, payload, { lastSend: ls }));
+  }
 }
 
 async function waLiteDeliver(entry, p) {
@@ -85,6 +88,33 @@ async function waLiteDeliver(entry, p) {
   } catch (err) {
     return { ok: false, to: p.to, file: p.file, error: String(err && err.message ? err.message : err) };
   }
+}
+
+/* Telefon numarasını uluslararası biçime çevir: 05xx / 5xx → 905xx */
+function normPhone(v) {
+  let d = String(v || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('90')) return d;
+  if (d.startsWith('0')) return '90' + d.slice(1);
+  if (d.length === 10 && d.startsWith('5')) return '90' + d;
+  return d;
+}
+
+/* Gönderim denemelerini günlüğe yaz (uydurma hata için) */
+function waLiteLog(rec) {
+  try {
+    fs.appendFileSync(path.join(app.getPath('userData'), 'wa-lite.log'), new Date().toISOString() + ' ' + JSON.stringify(rec) + '\n');
+  } catch { /* yoksay */ }
+}
+
+/* Oturum açılana kadar bekle (en fazla ms) */
+async function waitWaLiteOpen(entry, ms) {
+  const t0 = Date.now();
+  while (entry && !entry.open && waLite === entry && Date.now() - t0 < ms) {
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return !!(entry && entry.open);
 }
 
 async function waLiteConnect() {
@@ -121,6 +151,9 @@ async function waLiteConnect() {
             const p = waLitePending;
             waLitePending = null;
             const r = await waLiteDeliver(entry, p);
+            entry.lastSend = { time: Date.now(), to: r.to, ok: !!r.ok, error: r.error || null, file: r.file || p.file };
+            waLiteLog(entry.lastSend);
+            waLiteEmit({ open: true, qr: null, hasCreds: true, running: true, lastSend: entry.lastSend });
             waLiteEmit({ sent: r });
           }
         }
@@ -691,11 +724,11 @@ if (!gotLock) {
 
     /* ---- WhatsApp Lite: durum / başlat / QR ile gönder ---- */
     ipcMain.handle('wa-lite:status', () => {
-      if (waLite) return { open: waLite.open, qr: waLite.qrData, hasCreds: waLite.hasCreds, running: true, pending: !!waLitePending };
+      if (waLite) return { open: waLite.open, qr: waLite.qrData, hasCreds: waLite.hasCreds, running: true, pending: !!waLitePending, lastSend: waLite.lastSend || null };
       const dir = path.join(app.getPath('userData'), 'wa-lite');
       let hasCreds = false;
       try { hasCreds = fs.existsSync(path.join(dir, 'creds.json')); } catch { /* yoksay */ }
-      return { open: false, qr: null, hasCreds, running: false, pending: !!waLitePending };
+      return { open: false, qr: null, hasCreds, running: false, pending: !!waLitePending, lastSend: null };
     });
 
     ipcMain.handle('wa-lite:start', async () => {
@@ -709,7 +742,7 @@ if (!gotLock) {
 
     ipcMain.handle('wa-lite:sendPdf', async (_e, opts) => {
       const o = opts || {};
-      const num = String(o.to || '').replace(/[^0-9]/g, '');
+      const num = normPhone(o.to);
       if (!num) return { ok: false, error: 'Telefon numarası yok.' };
       if (!o.file || !fs.existsSync(o.file)) return { ok: false, error: 'PDF dosyası bulunamadı.' };
       try {
@@ -717,10 +750,69 @@ if (!gotLock) {
       } catch (err) {
         return { ok: false, error: 'WhatsApp oturumu başlatılamadı: ' + String(err && err.message ? err.message : err) };
       }
-      if (waLite && waLite.open) return waLiteDeliver(waLite, { to: num, file: o.file, caption: o.caption || '' });
+      /* Bağlantı açılıyorsa biraz bekle, hemen yolla */
+      if (waLite && !waLite.open) await waitWaLiteOpen(waLite, 25000);
+      const entry = waLite;
+      if (entry && entry.open) {
+        const r = await waLiteDeliver(entry, { to: num, file: o.file, caption: o.caption || '' });
+        entry.lastSend = { time: Date.now(), to: num, ok: !!r.ok, error: r.error || null, file: r.file || o.file };
+        waLiteLog(entry.lastSend);
+        return r;
+      }
       /* Oturum yok: gönderimi beklemeye al — QR okutulunca otomatik yollanır */
       waLitePending = { to: num, file: o.file, caption: o.caption || '' };
       return { ok: false, pending: true, qr: waLite ? waLite.qrData : null, error: 'QR bekleniyor — QR okutulduğunda gönderim kendiliğinden tamamlanır.' };
+    });
+
+    /* WhatsApp gruplarını listele (sınıf eşleştirme için) */
+    ipcMain.handle('wa-lite:groups', async () => {
+      try {
+        await waLiteConnect();
+        if (waLite && !waLite.open) await waitWaLiteOpen(waLite, 15000);
+        if (!waLite || !waLite.open) return { ok: false, error: 'WhatsApp bağlı değil — önce QR ile bağlanın.' };
+        const data = await waLite.sock.groupFetchAllParticipating();
+        const list = Object.values(data || {}).map((g) => ({
+          id: g.id,
+          subject: g.subject || g.id,
+          size: g.participants ? g.participants.length : (g.size || 0)
+        }));
+        list.sort((a, b) => String(a.subject || '').localeCompare(String(b.subject || ''), 'tr'));
+        return { ok: true, groups: list };
+      } catch (err) {
+        return { ok: false, error: String(err && err.message ? err.message : err) };
+      }
+    });
+
+    /* Seçili WhatsApp grubuna PDF gönder */
+    ipcMain.handle('wa-lite:sendGroup', async (_e, opts) => {
+      const o = opts || {};
+      let jid = String(o.to || '').trim();
+      if (!jid) return { ok: false, error: 'Grup seçilmedi.' };
+      if (!/@g\.us$/.test(jid)) jid = jid + '@g.us';
+      if (!o.file || !fs.existsSync(o.file)) return { ok: false, error: 'PDF dosyası bulunamadı.' };
+      try {
+        await waLiteConnect();
+      } catch (err) {
+        return { ok: false, error: 'WhatsApp oturumu başlatılamadı: ' + String(err && err.message ? err.message : err) };
+      }
+      if (waLite && !waLite.open) await waitWaLiteOpen(waLite, 25000);
+      const entry = waLite;
+      if (!entry || !entry.open) return { ok: false, error: 'WhatsApp bağlı değil — QR ile bağlanın.' };
+      try {
+        const res = await entry.sock.sendMessage(jid, {
+          document: fs.readFileSync(o.file),
+          fileName: path.basename(o.file),
+          mimetype: 'application/pdf',
+          caption: o.caption || ''
+        });
+        entry.lastSend = { time: Date.now(), to: jid, ok: true, error: null, file: o.file };
+        waLiteLog(entry.lastSend);
+        return { ok: true, id: res && res.key ? res.key.id : null };
+      } catch (err) {
+        entry.lastSend = { time: Date.now(), to: jid, ok: false, error: String(err && err.message ? err.message : err), file: o.file };
+        waLiteLog(entry.lastSend);
+        return { ok: false, error: entry.lastSend.error };
+      }
     });
 
     ipcMain.handle('wa-lite:logout', () => {

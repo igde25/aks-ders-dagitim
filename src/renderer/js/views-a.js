@@ -395,6 +395,7 @@
           </div></td>
           <td><span class="pill ${pct > 92 ? 'rose' : 'lime'}"><span class="dot"></span>${pct > 92 ? 'Yoğun' : 'Müsait'}</span></td>
           <td><div class="row-actions">
+            <button class="btn-icon" data-wa-t="${t.id}" title="WhatsApp'tan program gönder">${icon('upload')}</button>
             <button class="btn-icon" data-edit="${t.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${t.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -416,6 +417,18 @@
       bindSearch(root);
       root.querySelectorAll('[data-new]').forEach((b) => b.addEventListener('click', () => teacherForm()));
       root.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => teacherForm(b.dataset.edit)));
+      root.querySelectorAll('[data-wa-t]').forEach((b) => b.addEventListener('click', async () => {
+        const t = store.teacher(b.dataset.waT);
+        if (!t) return;
+        if (!t.phone) return ui.toast('Telefon numarası yok', 'Öğretmeni düzenleyip telefon ekleyin', 'warn');
+        if (!N.wa || !N.wa.sendTo) return;
+        b.disabled = true;
+        try {
+          await N.wa.sendTo(t.phone, N.wa.paper('teacher', t), `ogretmen-${trNorm(t.name)}.pdf`, `${t.name} ders programı`);
+        } finally {
+          b.disabled = false;
+        }
+      }));
       root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
         const t = store.teacher(b.dataset.del);
         if (!t) return;
@@ -647,6 +660,7 @@
           <td>${cls ? `<span class="pill accent">${esc(cls.name)}</span>` : '<span class="pill rose"><span class="dot"></span>Sınıfsız</span>'}</td>
           <td><span class="mono">${esc(std.number)}</span></td>
           <td><div class="row-actions">
+            <button class="btn-icon" data-wa-b="${std.id}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
             <button class="btn-icon" data-edit="${std.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${std.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -677,6 +691,20 @@
       bindSearch(root);
       root.querySelectorAll('[data-new]').forEach((b) => b.addEventListener('click', () => studentForm()));
       root.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => studentForm(b.dataset.edit)));
+      root.querySelectorAll('[data-wa-b]').forEach((b) => b.addEventListener('click', async () => {
+        const std = store.byId('students', b.dataset.waB);
+        if (!std) return;
+        const html = N.oto && N.oto.cardsForStudent ? N.oto.cardsForStudent(std.name) : null;
+        if (!html) return ui.toast('Birebir kaydı yok', 'Birebir Listesi\'nden öğrenci + ders eşleştirin', 'warn');
+        if (!std.phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
+        if (!N.wa || !N.wa.sendTo) return;
+        b.disabled = true;
+        try {
+          await N.wa.sendTo(std.phone, html, `birebir-${trNorm(std.name)}.pdf`, `${std.name} birebir kartı`);
+        } finally {
+          b.disabled = false;
+        }
+      }));
 
       /* ---- Excel şablon indir ---- */
       const tplBtn = root.querySelector('[data-tpl]');
@@ -997,7 +1025,36 @@
     }).join('');
     return `<div class="paper oto-paper">${cards}</div>`;
   }
-  N.oto = { cards: buildOtoCards };
+  /* Öğrencinin tüm birebir kartları tek PDF'de (otoSheet + Birebir Listesi) */
+  function buildOtoCardsForStudent(rawName) {
+    const s = store.state;
+    const parts = [];
+    const push = (lesson) => {
+      const inner = buildOtoCards(rawName, lesson)
+        .replace(/^<div class="paper oto-paper">/, '')
+        .replace(/<\/div>$/, '');
+      if (inner.trim()) parts.push(inner);
+    };
+    const groups = (s.otoSheet && s.otoSheet.lessonGroups) || [];
+    const added = [];
+    groups.forEach((g) => {
+      if (g.students.some((st) => trNorm(st.name) === trNorm(rawName))) {
+        added.push(trNorm(g.lesson));
+        push(g.lesson);
+      }
+    });
+    (s.oneToOne || []).forEach((e) => {
+      const std = store.byId('students', e.studentId);
+      const les = store.lesson(e.lessonId);
+      if (!std || !les || trNorm(std.name) !== trNorm(rawName)) return;
+      if (added.includes(trNorm(les.name))) return;
+      added.push(trNorm(les.name));
+      push(les.name);
+    });
+    if (!parts.length) return null;
+    return `<div class="paper oto-paper">${parts.join('')}</div>`;
+  }
+  N.oto = { cards: buildOtoCards, cardsForStudent: buildOtoCardsForStudent };
 
   N.views.oneToOne = {
     render() {
@@ -1014,6 +1071,7 @@
           <td><span class="pill accent">${esc(les ? les.name : 'Ders silinmiş')}</span></td>
           <td><span class="pill"><span class="dot"></span>${e.hours || 1} saat</span></td>
           <td><div class="row-actions">
+            <button class="btn-icon" data-wa-e="${e.id}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
             <button class="btn-icon" data-edit="${e.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${e.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -1047,7 +1105,10 @@
                   <td>${esc(st.className || '—')}</td>
                   <td><b>${st.minutes} dk</b></td>
                   <td>${st.notes.length ? esc(st.notes.join(' · ')) : '<span class="faint">—</span>'}</td>
-                  <td><button class="btn-icon" data-oto-pdf data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button></td>
+                  <td><div class="row-actions" style="justify-content:flex-end;display:flex;gap:4px">
+                    <button class="btn-icon" data-oto-pdf data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
+                    <button class="btn-icon" data-oto-wa data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
+                  </div></td>
                 </tr>`).join('')}</tbody>
               </table></div>
             </div>
@@ -1090,6 +1151,34 @@
           try { await navigator.clipboard.writeText(res.file); } catch { /* yoksay */ }
           ui.toast('Birebir kartı PDF kaydedildi', res.file + ' · dosya yolu kopyalandı', 'success');
         } else ui.toast('PDF oluşturulamadı', (res && res.error) || '', 'error');
+      }));
+      root.querySelectorAll('[data-oto-wa]').forEach((b) => b.addEventListener('click', async () => {
+        if (!N.wa || !N.wa.sendTo) return;
+        const std = (store.state.students || []).find((x) => trNorm(x.name) === trNorm(b.dataset.name));
+        if (!std) return ui.toast('Öğrenci bulunamadı', b.dataset.name, 'warn');
+        if (!std.phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
+        b.disabled = true;
+        try {
+          await N.wa.sendTo(std.phone, buildOtoCards(b.dataset.name, b.dataset.lesson), `birebir-${trNorm(b.dataset.name).slice(0, 24)}-${trNorm(b.dataset.lesson)}.pdf`, `${b.dataset.name} · ${b.dataset.lesson} birebir kartı`);
+        } finally {
+          b.disabled = false;
+        }
+      }));
+      root.querySelectorAll('[data-wa-e]').forEach((b) => b.addEventListener('click', async () => {
+        const e = (store.state.oneToOne || []).find((x) => x.id === b.dataset.waE);
+        if (!e) return;
+        const std = store.byId('students', e.studentId);
+        const les = store.lesson(e.lessonId);
+        if (!std) return ui.toast('Öğrenci bulunamadı', '', 'warn');
+        if (!std.phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
+        if (!les) return ui.toast('Ders bulunamadı', '', 'warn');
+        if (!N.wa || !N.wa.sendTo) return;
+        b.disabled = true;
+        try {
+          await N.wa.sendTo(std.phone, buildOtoCards(std.name, les.name), `birebir-${trNorm(std.name)}.pdf`, `${std.name} · ${les.name} birebir kartı`);
+        } finally {
+          b.disabled = false;
+        }
       }));
       root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
         const e = (store.state.oneToOne || []).find((x) => x.id === b.dataset.del);

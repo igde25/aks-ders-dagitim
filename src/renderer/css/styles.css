@@ -2553,6 +2553,24 @@ button.missing-item:hover { border-color: var(--line-strong); }
 .wa-lite-qr img { width: 180px; height: 180px; border-radius: 8px; background: #fff; padding: 6px; border: 1px solid var(--line); }
 .wa-lite-hint { font-size: 10.5px; color: var(--faint); text-align: center; max-width: 420px; line-height: 1.5; }
 .wa-lite-ok { font-size: 11.5px; color: var(--muted); text-align: center; line-height: 1.55; padding: 12px 8px; }
+.wa-lite-last { font-size: 10px; margin-top: 6px; line-height: 1.45; word-break: break-all; }
+
+/* Sınıf → WhatsApp grubu eşleştirme */
+.wa-grp-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.wa-grp-list { display: flex; flex-direction: column; gap: 6px; }
+.wa-grp-sel { width: 180px; height: 26px; font-size: 10.5px; margin-left: auto; flex: none; }
+
+/* Program ekranı öğretmen kartı · WhatsApp gönder ikonu */
+.lux-tcard-wa {
+  display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px;
+  color: var(--faint); flex: none; opacity: 0.5;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.lux-tcard:hover .lux-tcard-wa { opacity: 1; }
+.lux-tcard-wa svg { width: 11px; height: 11px; }
+.lux-tcard-wa:hover { background: rgba(16, 185, 129, 0.16); color: #047857; }
+.lux-tcard-wa.sending { opacity: 1; color: #047857; animation: aks-pulse 1s ease-in-out infinite; }
+@keyframes aks-pulse { 50% { opacity: 0.4; } }
 .wa-row { display: flex; align-items: center; gap: 8px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 4px; }
 .wa-row b { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wa-row small { color: var(--faint); font-size: 9.5px; white-space: nowrap; }

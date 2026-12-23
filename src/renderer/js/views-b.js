@@ -643,10 +643,108 @@
   N.programs = { open: openPrograms, openNew: openNewProgram };
   N.print = { open: openPrintDialog, fit: (area) => fitSheetPrint(area) };
 
+  /* ---------- Ortak gönderim akışı ----------
+     Sıra: WhatsApp Lite (QR oturumu) → Business API → Lite bekleme/QR → WhatsApp Web → yalnızca PDF */
+  async function dispatchSend(phone, file, caption) {
+    if (!phone) {
+      ui.toast('Telefon numarası girin', 'PDF hazır: ' + file, 'warn', 6000);
+      return null;
+    }
+    const token = store.state.settings.waToken;
+    const phoneId = store.state.settings.waPhoneId;
+    const liteReady = !!(window.noctis && window.noctis.waLiteSendPdf && window.noctis.waLiteStatus);
+    const showQr = (res) => {
+      if (res && res.qr && typeof N._waLiteUI === 'function') N._waLiteUI({ open: false, qr: res.qr, pending: true });
+    };
+
+    /* 1) WhatsApp Lite (QR oturumu): otomatik gönder */
+    let liteSt = null;
+    if (liteReady) liteSt = await window.noctis.waLiteStatus().catch(() => null);
+    if (liteReady && liteSt && (liteSt.open || liteSt.hasCreds)) {
+      ui.toast('Gönderiliyor…', phone, 'info', 3000);
+      const res = await window.noctis.waLiteSendPdf({ to: phone, file, caption });
+      if (res && res.ok) {
+        store.log('WhatsApp gönderildi: ' + phone, 'upload');
+        ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
+        return res;
+      }
+      if (res && res.pending) {
+        showQr(res);
+        store.log('WhatsApp gönderimi bekliyor (QR): ' + phone, 'clock');
+        ui.toast('Gönderim sıraya alındı', 'QR okuttuğunuzda PDF otomatik gidecek · ' + phone, 'warn', 8000);
+        return res;
+      }
+      store.log('WhatsApp gönderim hatası: ' + ((res && res.error) || ''), 'alert');
+      /* hata: API yoluna düş */
+    }
+
+    /* 2) WhatsApp Business API */
+    if (token && phoneId && window.noctis && window.noctis.sendWhatsAppPdf) {
+      const res = await window.noctis.sendWhatsAppPdf({ to: phone, file, caption, token, phoneId });
+      if (res && res.ok) {
+        store.log('WhatsApp gönderildi: ' + phone + ' (Business API)', 'upload');
+        ui.toast('WhatsApp ile gönderildi', phone + ' · Business API', 'success');
+        return res;
+      }
+      ui.toast('API ile gönderilemedi', (res && res.error) || '', 'error', 7000);
+    }
+
+    /* 3) Oturum daha önce başlamadı: başlat, QR göster, gönderimi beklemeye al */
+    if (liteReady) {
+      ui.toast('Gönderiliyor…', phone, 'info', 3000);
+      const res = await window.noctis.waLiteSendPdf({ to: phone, file, caption });
+      if (res && res.ok) {
+        store.log('WhatsApp gönderildi: ' + phone, 'upload');
+        ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
+        return res;
+      }
+      if (res && res.pending) {
+        showQr(res);
+        store.log('WhatsApp gönderimi bekliyor (QR): ' + phone, 'clock');
+        ui.toast('QR okutun', 'Gönderim otomatik tamamlanacak · ' + phone, 'warn', 8000);
+        return res;
+      }
+      ui.toast('Gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + file, 'error', 8000);
+      return res;
+    }
+
+    /* 4) Son çare: gömülü WhatsApp Web (deneysel) */
+    if (window.noctis && window.noctis.sendWhatsAppWeb) {
+      const res = await window.noctis.sendWhatsAppWeb({ phone, file });
+      if (res && res.ok) {
+        store.log('WhatsApp gönderildi: ' + phone + ' (Web)', 'upload');
+        ui.toast('WhatsApp ile gönderildi', phone + ' · WhatsApp Web', 'success');
+        return res;
+      }
+      ui.toast('Otomatik gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + file, 'warn', 9000);
+      return res;
+    }
+    ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + file, 'warn', 7000);
+    return null;
+  }
+
+  /* PDF üret ve gönder */
+  async function sendPdfTo(phone, html, filename, caption) {
+    if (!(window.noctis && window.noctis.exportPdf)) {
+      ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
+      return null;
+    }
+    const gen = await window.noctis.exportPdf({ html, landscape: false, filename });
+    if (!gen || !gen.ok) {
+      pdfDone(gen);
+      return null;
+    }
+    try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
+    return dispatchSend(phone, gen.file, caption);
+  }
+
   /* ---------- WhatsApp gönderim paneli ---------- */
   function openWhatsAppPanel() {
     const s = store.state;
     const otoGroups = (s.otoSheet && s.otoSheet.lessonGroups) || [];
+    const grpCache = (s.settings.waGroups) || [];
+    const grpMap = (s.settings.waClassGroups) || {};
+    const grpOpts = (cid) => grpCache.map((g) => `<option value="${esc(g.id)}" ${grpMap[cid] === g.id ? 'selected' : ''}>${esc(g.subject)}${g.size ? ' (' + g.size + ')' : ''}</option>`).join('');
     ui.modal({
       title: 'WhatsApp Gönderim',
       sub: 'QR ile bağlan · "Gönder" deyince PDF numaraya kendiliğinden gider',
@@ -662,6 +760,7 @@
             <button class="btn btn-ghost btn-sm" data-wa-lite>${icon('link')} QR / Bağlan</button>
           </div>
           <div class="wa-lite-qr"><div class="wa-lite-hint">QR kod burada görünecek · telefonunuzdan WhatsApp → Bağlı cihazlar ile okutun</div></div>
+          <div class="wa-lite-last faint"></div>
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('users')} Öğretmen Programları</div>
@@ -670,6 +769,17 @@
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('cap')} Sınıf Programları</div>
           ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${esc(c.level || '')}</small><input class="input wa-phone" data-phone-key="class:${c.id}" value="" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="class" data-id="${c.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="class" data-id="${c.id}">${icon('upload')} Gönder</button></div>`).join('')}
+        </div>
+        <div class="wa-sec">
+          <div class="wa-sec-title">${icon('users')} Sınıf → WhatsApp Grupları</div>
+          <div class="wa-grp-bar">
+            <button class="btn btn-ghost btn-sm" data-wa-groups>${icon('link')} Grupları Getir</button>
+            <button class="btn btn-ghost btn-sm" data-wa-grp-all>${icon('upload')} Eşleşen Tüm Gruplara Gönder</button>
+          </div>
+          <div class="panel-sub" style="margin-bottom:6px">Her sınıfa bir WhatsApp grubu eşleştirin; gönderim doğrudan o gruba gider.</div>
+          <div class="wa-grp-list">
+            ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${(s.students || []).filter((x) => x.classId === c.id).length} öğrenci</small><select class="select wa-grp-sel" data-grp-for="${c.id}"><option value="">— grup seçin —</option>${grpOpts(c.id)}</select><button class="btn btn-ghost btn-sm" data-grp-send="${c.id}">${icon('upload')} Gönder</button></div>`).join('') || '<div class="panel-sub">Sınıf yok.</div>'}
+          </div>
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('link')} Birebir Kartları</div>
@@ -697,8 +807,15 @@
         /* ---- WhatsApp Lite (QR oturumu · arka planda otomatik gönderim) ---- */
         const liteStatus = wrap.querySelector('.wa-lite-status');
         const liteQr = wrap.querySelector('.wa-lite-qr');
+        const liteLast = wrap.querySelector('.wa-lite-last');
         const renderLite = (d) => {
           if (!wrap.isConnected || !d || !liteStatus || !liteQr) return;
+          if (liteLast) {
+            const ls = d.lastSend;
+            liteLast.textContent = ls
+              ? `Son gönderim: ${new Date(ls.time).toLocaleTimeString('tr-TR')} → ${ls.to} · ${ls.ok ? 'gönderildi' : 'başarısız' + (ls.error ? ' (' + ls.error + ')' : '')}`
+              : '';
+          }
           if (d.open) {
             liteStatus.innerHTML = '<span class="dot on"></span> Bağlı · gönderim arka planda çalışıyor';
             liteQr.innerHTML = '<div class="wa-lite-ok">Oturum açık. "Gönder" dediğinizde PDF, ilgili numaraya kendiliğinden gider.</div>';
@@ -754,79 +871,101 @@
           pdfDone(res, 'Birebir kartı hazır');
         }));
 
-        /* ---- Numaraya otomatik gönder ---- */
+        /* ---- Numaraya otomatik gönder (ortak akış) ---- */
         const phoneOf = (key) => {
           const inp = Array.from(wrap.querySelectorAll('[data-phone-key]')).find((x) => x.dataset.phoneKey === key);
           return inp ? inp.value.trim() : '';
         };
-        const sendPdf = async (key, html, filename, caption) => {
-          if (!(window.noctis && window.noctis.exportPdf)) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
-          const gen = await window.noctis.exportPdf({ html, landscape: false, filename });
-          if (!gen || !gen.ok) return pdfDone(gen);
-          try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
-          const phone = phoneOf(key);
-          if (!phone) return ui.toast('Telefon numarası girin', 'PDF hazır: ' + gen.file, 'warn', 6000);
-          const token = store.state.settings.waToken;
-          const phoneId = store.state.settings.waPhoneId;
-          const liteReady = !!(window.noctis && window.noctis.waLiteSendPdf && window.noctis.waLiteStatus);
-          const showQr = (res) => {
-            if (res && res.qr && typeof N._waLiteUI === 'function') N._waLiteUI({ open: false, qr: res.qr, pending: true });
-          };
-
-          /* 1) WhatsApp Lite (QR oturumu): otomatik gönder */
-          let liteSt = null;
-          if (liteReady) liteSt = await window.noctis.waLiteStatus().catch(() => null);
-          if (liteReady && liteSt && (liteSt.open || liteSt.hasCreds)) {
-            const res = await window.noctis.waLiteSendPdf({ to: phone, file: gen.file, caption });
-            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
-            if (res && res.pending) {
-              showQr(res);
-              return ui.toast('Gönderim sıraya alındı', 'QR okuttuğunuzda PDF otomatik gidecek · ' + phone, 'warn', 8000);
-            }
-            /* hata: API yoluna düş */
-          }
-
-          /* 2) WhatsApp Business API */
-          if (token && phoneId && window.noctis && window.noctis.sendWhatsAppPdf) {
-            const res = await window.noctis.sendWhatsAppPdf({ to: phone, file: gen.file, caption, token, phoneId });
-            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · Business API', 'success');
-            ui.toast('API ile gönderilemedi', (res && res.error) || '', 'error', 7000);
-          }
-
-          /* 3) Oturum daha önce başlamadı: başlat, QR göster, gönderimi beklemeye al */
-          if (liteReady) {
-            const res = await window.noctis.waLiteSendPdf({ to: phone, file: gen.file, caption });
-            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
-            if (res && res.pending) {
-              showQr(res);
-              return ui.toast('QR okutun', 'Gönderim otomatik tamamlanacak · ' + phone, 'warn', 8000);
-            }
-            return ui.toast('Gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + gen.file, 'error', 8000);
-          }
-
-          /* 4) Son çare: gömülü WhatsApp Web (deneysel) */
-          if (window.noctis && window.noctis.sendWhatsAppWeb) {
-            const res = await window.noctis.sendWhatsAppWeb({ phone, file: gen.file });
-            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · WhatsApp Web', 'success');
-            return ui.toast('Otomatik gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + gen.file, 'warn', 9000);
-          }
-          return ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + gen.file, 'warn', 7000);
-        };
-        wrap.querySelectorAll('[data-wa-send]').forEach((b) => b.addEventListener('click', () => {
+        wrap.querySelectorAll('[data-wa-send]').forEach((b) => b.addEventListener('click', async () => {
           const type = b.dataset.waSend;
           const ent = type === 'teacher' ? store.teacher(b.dataset.id) : store.klass(b.dataset.id);
           if (!ent) return;
-          sendPdf(type + ':' + b.dataset.id, paperSchedule(type, ent), `${type === 'teacher' ? 'ogretmen' : 'sinif'}-${normTr(ent.name)}.pdf`, `${ent.name} ders programı`);
+          b.disabled = true;
+          await sendPdfTo(phoneOf(type + ':' + b.dataset.id), paperSchedule(type, ent), `${type === 'teacher' ? 'ogretmen' : 'sinif'}-${normTr(ent.name)}.pdf`, `${ent.name} ders programı`);
+          b.disabled = false;
         }));
-        wrap.querySelectorAll('[data-wa-oto-send]').forEach((b) => b.addEventListener('click', () => {
+        wrap.querySelectorAll('[data-wa-oto-send]').forEach((b) => b.addEventListener('click', async () => {
           if (!N.oto) return;
-          const key = 'oto:' + b.dataset.name + '|' + b.dataset.lesson;
-          sendPdf(key, N.oto.cards(b.dataset.name, b.dataset.lesson), `birebir-${normTr(b.dataset.name).slice(0, 24)}-${normTr(b.dataset.lesson)}.pdf`, `${b.dataset.name} · ${b.dataset.lesson} birebir kartı`);
+          b.disabled = true;
+          await sendPdfTo(phoneOf('oto:' + b.dataset.name + '|' + b.dataset.lesson), N.oto.cards(b.dataset.name, b.dataset.lesson), `birebir-${normTr(b.dataset.name).slice(0, 24)}-${normTr(b.dataset.lesson)}.pdf`, `${b.dataset.name} · ${b.dataset.lesson} birebir kartı`);
+          b.disabled = false;
         }));
+
+        /* ---- Sınıf → WhatsApp grubu eşleştirme ve grup gönderimi ---- */
+        const refreshGrpSelects = (groups, map) => {
+          wrap.querySelectorAll('[data-grp-for]').forEach((sel) => {
+            const cid = sel.dataset.grpFor;
+            sel.innerHTML = '<option value="">— grup seçin —</option>' + groups.map((g) => `<option value="${esc(g.id)}" ${map[cid] === g.id ? 'selected' : ''}>${esc(g.subject)}${g.size ? ' (' + g.size + ')' : ''}</option>`).join('');
+          });
+        };
+        const groupsBtn = wrap.querySelector('[data-wa-groups]');
+        if (groupsBtn) groupsBtn.addEventListener('click', async () => {
+          if (!(window.noctis && window.noctis.waLiteGroups)) return ui.toast('Yalnızca masaüstü uygulamada', '', 'warn');
+          groupsBtn.disabled = true;
+          groupsBtn.innerHTML = `${icon('link')} Alınıyor…`;
+          const res = await window.noctis.waLiteGroups();
+          groupsBtn.disabled = false;
+          groupsBtn.innerHTML = `${icon('link')} Grupları Getir`;
+          if (!res || !res.ok) return ui.toast('Gruplar alınamadı', (res && res.error) || '', 'error', 7000);
+          const map = store.state.settings.waClassGroups || {};
+          store.mutate((st) => { st.settings.waGroups = res.groups; }, { silent: true });
+          refreshGrpSelects(res.groups, map);
+          ui.toast('Gruplar yüklendi', res.groups.length + ' WhatsApp grubu bulundu', 'success');
+        });
+        wrap.querySelectorAll('[data-grp-for]').forEach((sel) => sel.addEventListener('change', () => {
+          const cid = sel.dataset.grpFor;
+          store.mutate((st) => {
+            st.settings.waClassGroups = st.settings.waClassGroups || {};
+            if (sel.value) st.settings.waClassGroups[cid] = sel.value;
+            else delete st.settings.waClassGroups[cid];
+          }, { silent: true });
+          const cls = store.klass(cid);
+          ui.toast(sel.value ? 'Grup eşleştirildi' : 'Eşleştirme kaldırıldı', cls ? cls.name : '', 'success', 2500);
+        }));
+        const sendGroupPdf = async (cls) => {
+          const map = store.state.settings.waClassGroups || {};
+          const jid = map[cls.id];
+          if (!jid) { ui.toast('Grup seçilmedi', cls.name + ' için önce grup seçin', 'warn'); return null; }
+          if (!(window.noctis && window.noctis.exportPdf && window.noctis.waLiteSendGroup)) { ui.toast('Yalnızca masaüstü uygulamada', '', 'warn'); return null; }
+          const gen = await window.noctis.exportPdf({ html: paperSchedule('class', cls), landscape: false, filename: `sinif-${normTr(cls.name)}.pdf` });
+          if (!gen || !gen.ok) { pdfDone(gen); return null; }
+          try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
+          ui.toast('Gruba gönderiliyor…', cls.name, 'info', 3000);
+          const res = await window.noctis.waLiteSendGroup({ to: jid, file: gen.file, caption: `${cls.name} ders programı` });
+          if (res && res.ok) {
+            store.log('WhatsApp gruba gönderildi: ' + cls.name, 'upload');
+            ui.toast('Gruba gönderildi', cls.name, 'success');
+          } else {
+            store.log('WhatsApp grup gönderim hatası: ' + cls.name + ' · ' + ((res && res.error) || ''), 'alert');
+            ui.toast('Gruba gönderilemedi', (res && res.error) || '', 'error', 8000);
+          }
+          return res;
+        };
+        wrap.querySelectorAll('[data-grp-send]').forEach((b) => b.addEventListener('click', async () => {
+          const cls = store.klass(b.dataset.grpSend);
+          if (!cls) return;
+          b.disabled = true;
+          await sendGroupPdf(cls);
+          b.disabled = false;
+        }));
+        const grpAllBtn = wrap.querySelector('[data-wa-grp-all]');
+        if (grpAllBtn) grpAllBtn.addEventListener('click', async () => {
+          const map = store.state.settings.waClassGroups || {};
+          const targets = store.state.classes.filter((c) => map[c.id]);
+          if (!targets.length) return ui.toast('Eşleştirilmiş sınıf yok', 'Önce her sınıf için grup seçin', 'warn');
+          grpAllBtn.disabled = true;
+          let ok = 0;
+          for (const c of targets) {
+            const r = await sendGroupPdf(c);
+            if (r && r.ok) ok++;
+          }
+          grpAllBtn.disabled = false;
+          ui.toast('Grup gönderimi bitti', `${ok}/${targets.length} gruba gitti`, ok === targets.length ? 'success' : 'warn', 6000);
+        });
       }
     });
   }
-  N.wa = { open: openWhatsAppPanel };
+  N.wa = { open: openWhatsAppPanel, sendTo: sendPdfTo, paper: paperSchedule };
 
   /* PDF hazır olunca dosya yolunu panoya kopyala */
   async function pdfDone(res, label) {
@@ -915,6 +1054,7 @@
           ${ui.avatar(t.name, N.gradFor(t.name))}
           <span class="lux-tcard-body"><b>${esc(t.name)}</b><small>${esc(t.branch || 'Öğretmen')}</small></span>
           <span class="lux-tcard-count ${rem ? '' : 'zero'}" title="Yerleşmeyen ders saati">${rem}</span>
+          <span class="lux-tcard-wa" data-wa-teacher="${t.id}" title="WhatsApp'tan program gönder">${icon('upload')}</span>
         </button>`;
       }).join('')}</div>`;
 
@@ -1334,6 +1474,21 @@
         else planUI.teacherPick = b.dataset.pickTeacher;
         planUI.armed = null;
         N.app.renderCurrent();
+      }));
+      /* Öğretmen kartından WhatsApp'a program gönder */
+      root.querySelectorAll('[data-wa-teacher]').forEach((b) => b.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const t = store.teacher(b.dataset.waTeacher);
+        if (!t) return;
+        if (!t.phone) return ui.toast('Telefon numarası yok', 'Öğretmeni düzenleyip telefon ekleyin', 'warn');
+        if (!N.wa || !N.wa.sendTo) return;
+        b.classList.add('sending');
+        try {
+          await N.wa.sendTo(t.phone, N.wa.paper('teacher', t), `ogretmen-${normTr(t.name)}.pdf`, `${t.name} ders programı`);
+        } finally {
+          b.classList.remove('sending');
+        }
       }));
       // Öğretmen açılır listesi
       const planTeacher = root.querySelector('[data-plan-teacher]');
