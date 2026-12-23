@@ -347,6 +347,7 @@
         <div class="field"><label>Telefon</label><input class="input" name="phone" data-phone-input value="${esc(t ? t.phone : '')}" placeholder="0555 000 00 00" /></div>
         <div class="field"><label>Haftalık En Fazla Saat</label><input class="input" type="number" name="maxHours" min="1" max="60" value="${t ? t.maxHours : 24}" /></div>
         <div class="field"><label>Günlük En Fazla Saat</label><input class="input" type="number" name="dailyMax" min="1" max="14" value="${t && t.dailyMax ? t.dailyMax : s.settings.hoursPerDay}" /></div>
+        <div class="field"><label>Nöbet Günü ve Yeri</label><input class="input" name="duty" value="${esc(t ? t.duty || '' : '')}" placeholder="örn. Pazartesi · Kantin" /></div>
         <div class="field span-2"><div class="form-note">Haftalık sınır aşıldığında atama ekranında uyarı görünür; günlük sınır otomatik dağıtımda kesin kural olarak uygulanır.</div></div>
         <div class="field span-2">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
@@ -381,6 +382,7 @@
             phone: N.util.fmtPhone(get('phone')),
             maxHours: N.util.clamp(parseInt(get('maxHours'), 10) || 24, 1, 60),
             dailyMax: N.util.clamp(parseInt(get('dailyMax'), 10) || s.settings.hoursPerDay, 1, 14),
+            duty: get('duty'),
             unavailable: [...blocked].sort()
           };
           if (t) store.patch('teachers', t.id, payload, `Öğretmen güncellendi: ${name}`);

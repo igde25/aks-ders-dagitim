@@ -23,7 +23,6 @@
       { id: 'program', label: 'Ders Programı', icon: 'calendar' }
     ] },
     { group: 'Sistem', items: [
-      { id: 'whatsapp', label: 'WhatsApp Gönderim', icon: 'table' },
       { id: 'reports', label: 'Raporlar', icon: 'chart' },
       { id: 'settings', label: 'Ayarlar', icon: 'sliders' }
     ] }
