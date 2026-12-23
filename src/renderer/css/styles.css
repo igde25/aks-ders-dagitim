@@ -415,7 +415,11 @@ body.sidebar-collapsed .sidebar-foot { display: none; }
   gap: 0; margin-top: 0;
   border-left: 1px solid var(--line);
 }
-.content-fit .plan-under.side-hidden { display: none; }
+.content-fit .plan-under.side-hidden { display: flex; width: 46px; }
+.side-rail { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 0; width: 100%; }
+.side-rail .panel-menu { margin: 0; }
+.side-rail-ic { color: var(--faint); display: grid; place-items: center; }
+.side-rail-ic svg { width: 14px; height: 14px; }
 .content-fit .plan-under .card { flex: 1; min-height: 0; max-height: none; overflow-y: auto; border-radius: 0; }
 .content-fit .plan-under .card:first-child { border-top: 0; }
 .content-fit .plan-under .panel { padding: 8px; }
@@ -1655,6 +1659,47 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
 .paper .cell-lesson { display: block; color: #555; font-size: 8px; font-weight: 500; line-height: 1.25; margin-top: 1px; }
 .sheet-table td.sh-cell .cell-strong { font-size: 9.5px; }
 .sheet-table td.sh-cell .cell-lesson { font-size: 7px; }
+
+/* ---------- Rapor Ders Programı · renkli şık tablo ---------- */
+.paper td.sched-cell {
+  background: color-mix(in srgb, var(--lc, var(--accent)) 12%, #fff);
+  border-color: color-mix(in srgb, var(--lc, var(--accent)) 26%, #d6d2c6);
+  border-left: 3px solid var(--lc, var(--accent));
+  vertical-align: top;
+}
+.sched-entry + .sched-entry {
+  border-top: 1px dashed color-mix(in srgb, var(--lc, var(--accent)) 40%, #ddd);
+  margin-top: 4px; padding-top: 4px;
+}
+.paper .sched-cell .cell-lesson { color: color-mix(in srgb, var(--lc, var(--accent)) 52%, #333); font-weight: 600; }
+.paper .cell-tea { display: block; font-style: normal; font-size: 7px; color: #7a7a7a; margin-top: 1px; line-height: 1.2; }
+.paper-title h2 { display: flex; align-items: center; gap: 8px; }
+.paper-title h2::before { content: ""; width: 4px; height: 15px; border-radius: 2px; background: var(--grad); flex: none; }
+
+/* ---------- Çarşaf · siyah-beyaz, düzgün çerçeveler ---------- */
+.sheet-table { border: 2px solid #1c1c22; }
+.sheet-table th { border: 1px solid #1c1c22; }
+.sheet-table td.sh-cell { border: 1px solid #b8b2a0; }
+.sheet-table td.sh-hour-col { border: 1px solid #1c1c22; }
+.sheet-table td.sh-day-col { border: 2px solid #1c1c22; }
+
+/* ---------- Rapor kağıdı ince detaylar ---------- */
+.paper td.hour small { color: color-mix(in srgb, var(--accent) 45%, #111); font-weight: 700; font-size: 7px; }
+.paper td.hour b { color: #111; }
+.paper th.th-day {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--dh, var(--accent)) 82%, #101426), color-mix(in srgb, var(--dh, var(--accent)) 52%, #101426));
+  border-color: color-mix(in srgb, var(--dh, var(--accent)) 45%, #101426);
+  color: #fff;
+  letter-spacing: 0.08em;
+}
+.paper th.th-day small.th-date { color: rgba(255, 255, 255, 0.75); }
+.paper-stamp { display: block; margin-top: 3px; font-size: 7.5px; color: #a9a49a; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+
+/* Program altı: öğretmen ders tablosu */
+.t-hours { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.t-hours summary { padding: 9px 11px; }
+.t-hours .acc-body { padding: 0 8px 8px; max-height: 180px; overflow: auto; }
+.th-table td, .th-table th { font-size: 11px; }
 .paper-foot {
   margin-top: 26px;
   padding-top: 10px;
@@ -2779,6 +2824,98 @@ body[data-theme="light"] { color-scheme: light; }
 .bulk-row .input, .bulk-row .select { width: 140px; height: 32px; font-size: 12px; }
 .bulk-row .btn { flex: none; }
 @media (max-width: 640px) { .bulk-row { flex-wrap: wrap; } .bulk-row .input, .bulk-row .select { flex: 1; } }
+
+/* ---------- Raporlar · toplu gönderim ---------- */
+.send-card { padding: 18px 20px 20px; }
+.send-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.send-head-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.send-head-ic {
+  width: 38px; height: 38px; border-radius: 12px; flex: none;
+  display: grid; place-items: center;
+  color: #fff;
+  background: linear-gradient(135deg, #25d366, #128c7e);
+  box-shadow: 0 12px 26px -14px rgba(37, 211, 102, 0.85);
+}
+.send-head-ic svg { width: 19px; height: 19px; }
+.send-head-title b { display: block; font-size: 14.5px; letter-spacing: -0.01em; }
+.send-head-title small { display: block; font-size: 10.5px; color: var(--faint); margin-top: 2px; }
+.send-head-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.send-count {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.03em;
+  color: var(--faint);
+  padding: 5px 10px; border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.send-count.on {
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.send-group + .send-group { margin-top: 16px; }
+.send-group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+.send-group-title {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--muted);
+}
+.send-group-title svg { width: 13px; height: 13px; color: var(--accent); }
+.send-group-title i {
+  font-style: normal; font-size: 9.5px; letter-spacing: 0.02em;
+  padding: 1px 7px; border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
+}
+.send-group-tools { margin-left: auto; display: flex; gap: 2px; }
+.send-mini {
+  border: 0; background: transparent;
+  color: var(--faint);
+  font-family: var(--font-body); font-size: 10.5px; font-weight: 600;
+  cursor: pointer; padding: 4px 8px; border-radius: 7px;
+  transition: color 0.15s, background 0.15s;
+}
+.send-mini:hover { color: var(--text); background: rgba(127, 127, 127, 0.09); }
+.send-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 8px; }
+.send-tile {
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-body);
+  min-width: 0;
+  transition: border-color 0.15s, background 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.send-tile:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+.send-tile.active {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 13%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
+  box-shadow: 0 10px 24px -20px var(--accent);
+}
+.send-check {
+  width: 17px; height: 17px; flex: none;
+  border-radius: 6px;
+  border: 1.5px solid var(--line-strong);
+  display: grid; place-items: center;
+  color: #05060c;
+  transition: background 0.15s, border-color 0.15s;
+}
+.send-check svg { width: 10px; height: 10px; opacity: 0; }
+.send-tile.active .send-check { background: var(--accent); border-color: var(--accent); }
+.send-tile.active .send-check svg { opacity: 1; }
+.send-tile .avatar { width: 26px; height: 26px; font-size: 9px; flex: none; }
+.send-tile-body { min-width: 0; flex: 1; }
+.send-tile-body b { display: block; font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.send-tile-body small { display: block; font-size: 9.5px; color: var(--faint); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.send-warn { flex: none; display: grid; place-items: center; color: var(--rose); }
+.send-warn svg { width: 12px; height: 12px; }
+body[data-theme="light"] .send-tile { background: rgba(255, 255, 255, 0.78); }
+body[data-theme="light"] .send-mini:hover { background: rgba(24, 29, 58, 0.06); }
 
 /* ---------- Ayarlar · sekmeler ---------- */
 .settings-tabs {

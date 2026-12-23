@@ -331,6 +331,7 @@
       width: '720px',
       body: `<div class="form-grid">
         <div class="field span-2"><label>Ad Soyad</label><input class="input" name="name" value="${esc(t ? t.name : '')}" placeholder="örn. Elif Sude Yılmaz" /></div>
+        <div class="field"><label>Kısa Ad</label><input class="input" name="short" value="${esc(t ? t.short || '' : '')}" placeholder="örn. E.S.Y." /></div>
         <div class="field"><label>Branş</label><input class="input" name="branch" value="${esc(t ? t.branch : '')}" placeholder="Matematik" /></div>
         <div class="field"><label>Telefon</label><input class="input" name="phone" value="${esc(t ? t.phone : '')}" placeholder="0555 000 00 00" /></div>
         <div class="field"><label>Haftalık En Fazla Saat</label><input class="input" type="number" name="maxHours" min="1" max="60" value="${t ? t.maxHours : 24}" /></div>
@@ -364,6 +365,7 @@
           if (!name) return ui.toast('Ad soyad gerekli', 'Öğretmenin adını yazın.', 'error');
           const payload = {
             name,
+            short: get('short'),
             branch: get('branch') || 'Genel',
             phone: get('phone'),
             maxHours: N.util.clamp(parseInt(get('maxHours'), 10) || 24, 1, 60),
@@ -458,7 +460,8 @@
         <div class="field"><label>Sınıf Adı</label><input class="input" name="name" value="${esc(c ? c.name : '')}" placeholder="9-A" /></div>
         <div class="field"><label>Seviye</label><input class="input" name="level" value="${esc(c ? c.level : '')}" placeholder="9. Sınıf" /></div>
         <div class="field"><label>Günlük En Fazla Ders</label><input class="input" type="number" name="dailyMax" min="1" max="14" value="${c ? c.dailyMax : store.state.settings.classDailyMax}" /></div>
-        <div class="field"><label>&nbsp;</label><div class="form-note" style="padding-top:10px">Günlük limit, otomatik dağıtımda sınıfın bir günde alabileceği en fazla ders saatidir.</div></div>
+        <div class="field"><label>Derslik</label><select class="select" name="roomId"><option value="">— Atanmadı —</option>${(store.state.rooms || []).map((r) => `<option value="${r.id}" ${c && c.roomId === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>&nbsp;</label><div class="form-note" style="padding-top:10px">Günlük limit, otomatik dağıtımda sınıfın bir günde alabileceği en fazla ders saatidir. Derslik, bu sınıfın varsayılan mekânıdır.</div></div>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Kaydet</button>`,
       onMount(wrap, close) {
@@ -466,7 +469,7 @@
           const get = (n) => wrap.querySelector(`[name="${n}"]`).value.trim();
           const name = get('name');
           if (!name) return ui.toast('Sınıf adı gerekli', '', 'error');
-          const payload = { name, level: get('level') || 'Genel', dailyMax: N.util.clamp(parseInt(get('dailyMax'), 10) || 8, 1, 14) };
+          const payload = { name, level: get('level') || 'Genel', dailyMax: N.util.clamp(parseInt(get('dailyMax'), 10) || 8, 1, 14), roomId: wrap.querySelector('[name="roomId"]').value };
           if (c) store.patch('classes', c.id, payload, `Sınıf güncellendi: ${name}`);
           else store.add('classes', Object.assign({ id: uid('cls') }, payload), `Yeni sınıf eklendi: ${name}`);
           close();
@@ -486,7 +489,7 @@
         const pct = cap ? Math.min(100, Math.round((hours / cap) * 100)) : 0;
         return `<tr data-filter="${esc((c.name + ' ' + c.level).toLowerCase())}">
           <td><div class="cell-main"><span class="avatar soft">${esc(c.name.split('-')[0])}</span>
-            <div><div class="cell-title">${esc(c.name)}</div><div class="cell-sub">${esc(c.level)} · ${(store.state.students || []).filter((x) => x.classId === c.id).length} öğrenci</div></div>
+            <div><div class="cell-title">${esc(c.name)}</div><div class="cell-sub">${esc(c.level)} · ${(store.state.students || []).filter((x) => x.classId === c.id).length} öğrenci${c.roomId && store.room(c.roomId) ? ' · ' + esc(store.room(c.roomId).name) : ''}</div></div>
           </div></td>
           <td><div style="display:flex;align-items:center;gap:10px"><div class="meter"><i style="width:${pct}%"></i></div><span class="mono" style="font-size:11px">${hours} / ${cap}</span></div></td>
           <td><span class="pill"><span class="dot"></span>${c.dailyMax} saat / gün</span></td>
@@ -564,7 +567,7 @@
         <div class="field span-2"><label>Ad Soyad</label><input class="input" name="name" value="${esc(std ? std.name : '')}" placeholder="örn. Ada Yılmaz" /></div>
         <div class="field"><label>Sınıf</label><select class="select" name="classId">
           <option value="">— Sınıf seçin —</option>
-          ${s.classes.map((c) => `<option value="${c.id}" ${std && std.classId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.level)}</option>`).join('')}
+          ${s.classes.map((c) => `<option value="${c.id}" ${std && std.classId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
         </select></div>
         <div class="field"><label>Öğrenci No</label><input class="input" type="number" name="number" min="0" max="99999" value="${std ? std.number : 100 + (s.students || []).length}" /></div>
         <div class="field"><label>Birebir Kredi</label><input class="input" type="number" name="birebirCredit" min="0" max="9999" value="${std ? (std.birebirCredit || 0) : (s.settings.birebirCreditDefault || 0)}" title="30 dk birebir = 1 kredi, 60 dk = 2 kredi" /></div>
@@ -1351,26 +1354,61 @@
   /* ---------------- Derslikler ---------------- */
   function roomForm(id) {
     const r = id ? store.room(id) : null;
+    const s = store.state;
     const types = ['Derslik', 'Laboratuvar', 'Atölye', 'Konferans', 'Diğer'];
+    const roomId = r ? r.id : uid('rom');
+    const sel = new Set((s.classes || []).filter((c) => r && c.roomId === r.id).map((c) => c.id));
     ui.modal({
       title: r ? 'Dersliği Düzenle' : 'Yeni Derslik',
-      sub: 'Mekân tanımı',
+      sub: 'Mekân tanımı ve sınıf ataması',
       body: `<div class="form-grid">
         <div class="field"><label>Derslik Adı</label><input class="input" name="name" value="${esc(r ? r.name : '')}" placeholder="A-101" /></div>
         <div class="field"><label>Tür</label><select class="select" name="type">${types.map((t) => `<option ${r && r.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
         <div class="field"><label>Kapasite</label><input class="input" type="number" name="capacity" min="1" max="500" value="${r ? r.capacity : 30}" /></div>
+        <div class="field span-2">
+          <label>Bu Dersliği Kullanan Sınıflar</label>
+          <div class="choice-row" data-room-classes>${(s.classes || []).map((c) => `<button type="button" class="choice ${sel.has(c.id) ? 'active' : ''}" data-room-class="${c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('') || '<span class="faint">Sınıf yok.</span>'}</div>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost btn-sm" data-room-all>${icon('check')} Tümünü Seç</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-room-none>${icon('x')} Temizle</button>
+            <span class="faint" style="font-size:10px;align-self:center">Tek tek tıklayabilir ya da topluca seçebilirsiniz.</span>
+          </div>
+        </div>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Kaydet</button>`,
       onMount(wrap, close) {
+        wrap.querySelectorAll('[data-room-class]').forEach((b) => b.addEventListener('click', () => {
+          const cid = b.dataset.roomClass;
+          if (sel.has(cid)) { sel.delete(cid); b.classList.remove('active'); }
+          else { sel.add(cid); b.classList.add('active'); }
+        }));
+        const all = wrap.querySelector('[data-room-all]');
+        if (all) all.addEventListener('click', () => {
+          (store.state.classes || []).forEach((c) => sel.add(c.id));
+          wrap.querySelectorAll('[data-room-class]').forEach((b) => b.classList.add('active'));
+        });
+        const none = wrap.querySelector('[data-room-none]');
+        if (none) none.addEventListener('click', () => {
+          sel.clear();
+          wrap.querySelectorAll('[data-room-class]').forEach((b) => b.classList.remove('active'));
+        });
         wrap.querySelector('[data-save]').addEventListener('click', () => {
           const get = (n) => wrap.querySelector(`[name="${n}"]`).value.trim();
           const name = get('name');
           if (!name) return ui.toast('Derslik adı gerekli', '', 'error');
           const payload = { name, type: wrap.querySelector('[name="type"]').value, capacity: N.util.clamp(parseInt(get('capacity'), 10) || 30, 1, 500) };
-          if (r) store.patch('rooms', r.id, payload, `Derslik güncellendi: ${name}`);
-          else store.add('rooms', Object.assign({ id: uid('rom') }, payload), `Yeni derslik eklendi: ${name}`);
+          store.mutate((st) => {
+            let room = r ? st.rooms.find((x) => x.id === r.id) : null;
+            if (room) Object.assign(room, payload);
+            else { room = Object.assign({ id: roomId }, payload); st.rooms.push(room); }
+            (st.classes || []).forEach((c) => {
+              if (sel.has(c.id)) c.roomId = room.id;
+              else if (c.roomId === room.id) c.roomId = '';
+            });
+            store.log(`${r ? 'Derslik güncellendi' : 'Yeni derslik eklendi'}: ${name}`, 'door');
+          });
           close();
-          ui.toast(r ? 'Derslik güncellendi' : 'Derslik eklendi', name, 'success');
+          ui.toast(r ? 'Derslik güncellendi' : 'Derslik eklendi', `${name} · ${sel.size} sınıf`, 'success');
         });
       }
     });

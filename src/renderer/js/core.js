@@ -112,6 +112,13 @@
       return score;
     },
     samePerson(a, b) { return this.nameSim(a, b) >= 0.72; },
+    /* Öğretmen adı: kısa ad varsa ve ayar açıksa kısa ad döner */
+    tname(t) {
+      if (!t) return 'Öğretmen atanmadı';
+      const cfg = (typeof store !== 'undefined' && store && store.state) ? store.state.settings : null;
+      const on = !cfg || cfg.teacherShort !== false;
+      return on && t.short ? t.short : t.name;
+    },
     matchName(query, list, get) {
       if (!this.nameKey(query)) return null;
       const key = get || ((x) => x.name);

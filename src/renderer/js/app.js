@@ -74,12 +74,7 @@
         <div class="brand-text"><div class="brand-name">${esc(s.settings.school)}</div><div class="brand-sub">${esc(s.settings.year)} · Ders Dağıtım Stüdyosu</div></div>
       </div>
       <div class="nav">${groups}</div>
-      <div class="sidebar-foot">
-        <div class="sf-title">${esc(s.settings.school)}</div>
-        <div class="sf-sub">${esc(s.settings.year)} · Haftalık plan</div>
-        <div class="sf-row"><span class="status-dot"></span> Yerel kayıt aktif <span style="margin-left:auto">v1.0</span></div>
-        <button class="wa-btn" data-wa data-open="0" title="WhatsApp Web panelini aç / kapat">${icon('table')} WhatsApp Web</button>
-      </div>`;
+      `;
     document.getElementById('brandMark').addEventListener('click', () => {
       document.body.classList.toggle('sidebar-collapsed');
     });
