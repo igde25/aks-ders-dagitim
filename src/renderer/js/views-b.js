@@ -1165,13 +1165,16 @@
       const sched = N.schedule.day(s.settings);
 
       /* Ortak öğretmen seçimi (Ders Havuzu + Eksik Saatler aynı seçimi kullanır) */
+      const classAsg0 = planUI.mode === 'class' && entity ? s.assignments.filter((a) => a.classIds.includes(entity.id)) : [];
+      const validPick = planUI.teacherPick && s.teachers.some((t) => t.id === planUI.teacherPick) ? planUI.teacherPick : null;
       const pickedTeacherId = planUI.mode === 'teacher'
         ? (entity ? entity.id : null)
-        : (planUI.teacherPick && s.teachers.some((t) => t.id === planUI.teacherPick) ? planUI.teacherPick : (s.teachers[0] ? s.teachers[0].id : null));
+        : (validPick || (classAsg0[0] && classAsg0[0].teacherId) || (s.teachers[0] ? s.teachers[0].id : null));
       if (planUI.mode === 'class') planUI.teacherPick = pickedTeacherId;
       /* Öğretmen görünümünde sağ panel sınıf verisini gösterir */
+      const teacherCls0 = planUI.mode === 'teacher' && entity ? s.assignments.filter((a) => a.teacherId === entity.id) : [];
       const pickedClassId = planUI.mode === 'teacher'
-        ? (planUI.classPick && s.classes.some((c) => c.id === planUI.classPick) ? planUI.classPick : (s.classes[0] ? s.classes[0].id : null))
+        ? (planUI.classPick && s.classes.some((c) => c.id === planUI.classPick) ? planUI.classPick : ((teacherCls0[0] && teacherCls0[0].classIds[0]) || (s.classes[0] ? s.classes[0].id : null)))
         : null;
       if (planUI.mode === 'teacher') planUI.classPick = pickedClassId;
       const teacherCardsHtml = (activeId) => `<div class="lux-tcards">${s.teachers.map((t) => {
@@ -1330,7 +1333,7 @@
             <span class="lux-bar"></span>
             <span class="lux-body">
               <b>${esc(lessonName(a.lessonId))}</b>
-              <small>${esc(classNames(a.classIds))}</small>
+              <small>${planUI.mode === 'class' ? esc(teacherName(a.teacherId)) : esc(classNames(a.classIds))}</small>
               <span class="lux-track"><span class="lux-fill" style="width:${pct}%"></span></span>
             </span>
             <span class="lux-count">${rem}</span>
