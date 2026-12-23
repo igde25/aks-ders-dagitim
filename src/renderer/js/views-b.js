@@ -2427,9 +2427,13 @@
       const selectable = ['class', 'teacher', 'room'].includes(reportUI.type);
       return `<section class="view" data-view="reports">
         ${head('Raporlar', 'El programları, çarşaf listeler ve özet çıktıları', `<button class="btn btn-primary" data-print>${icon('printer')} Yazdır</button>`, 'Sistem')}
+        <div class="rep-section"><span class="rep-eyebrow">Rapor Türü</span><span class="rep-line"></span><span class="rep-count">${REPORT_TYPES.length} çıktı</span></div>
         <div class="report-types report-types-top">${types}</div>
-        <div class="report-quick">${birebirReport()}${multiSendCard()}</div>
-        <div class="paper-wrap">
+        <div class="reports-body">
+          <aside class="reports-side">${multiSendCard()}</aside>
+          <div class="reports-main">
+            <div class="rep-section" style="margin-top:0"><span class="rep-eyebrow">Önizleme</span><span class="rep-line"></span><span class="rep-count">A4 · yazdırmaya hazır</span></div>
+            <div class="paper-wrap">
             ${selectable ? `<div class="paper-toolbar">
               <span class="pill"><span class="dot"></span>${reportUI.type === 'class' ? 'Sınıf' : reportUI.type === 'teacher' ? 'Öğretmen' : 'Derslik'}</span>
               <select class="select" data-report-entity>${reportEntityList().map((x) => `<option value="${x.id}" ${entity && x.id === entity.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
@@ -2443,6 +2447,8 @@
               <button class="btn btn-ghost btn-sm" data-range-clear>${icon('refresh')} Tümü</button>
             </div>` : ''}
             <div data-paper>${paper}</div>
+            </div>
+          </div>
         </div>
       </section>`;
     },

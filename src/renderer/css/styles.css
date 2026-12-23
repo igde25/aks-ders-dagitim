@@ -1569,41 +1569,72 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
 
 /* ---------- Raporlar ---------- */
 
+/* Bölüm başlıkları */
+.rep-section { display: flex; align-items: center; gap: 12px; margin: 20px 0 10px; }
+.rep-eyebrow { font-size: 9.5px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+.rep-line { flex: 1; height: 1px; background: linear-gradient(90deg, var(--line-strong), transparent); }
+.rep-count { font-size: 9.5px; letter-spacing: 0.08em; color: var(--faint); text-transform: uppercase; }
+
 .report-layout { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 20px; align-items: start; }
 .report-types { display: flex; flex-direction: column; gap: 8px; }
 .report-type {
   display: flex; align-items: center; gap: 12px;
-  padding: 13px 14px;
-  border-radius: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.02);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012));
   color: var(--text);
   text-align: left;
   font-family: var(--font-body);
   cursor: pointer;
-  transition: all 0.17s;
+  transition: transform 0.17s var(--ease), border-color 0.17s, background 0.17s, box-shadow 0.17s;
 }
-.report-type:hover { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.04); }
+.report-type:hover { border-color: var(--line-strong); transform: translateY(-1px); box-shadow: 0 16px 30px -26px rgba(0, 0, 0, 0.8); }
 .report-type.active {
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
-  box-shadow: 0 0 26px -12px var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 7%, transparent));
+  box-shadow: 0 0 30px -14px var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .report-type .rt-icon {
-  width: 34px; height: 34px; flex: none;
-  border-radius: 10px;
+  width: 38px; height: 38px; flex: none;
+  border-radius: 12px;
   display: grid; place-items: center;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--line);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 16%, transparent), transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
   color: var(--accent);
 }
-.report-type .rt-icon svg { width: 16px; height: 16px; }
+.report-type .rt-icon svg { width: 17px; height: 17px; }
 .report-type b { display: block; font-size: 12px; font-weight: 600; }
 .report-type small { display: block; font-size: 9.5px; color: var(--faint); margin-top: 1px; }
 
-.paper-wrap { display: flex; flex-direction: column; gap: 13px; }
-.paper-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* Tür kartları: üstte düzenli ızgara */
+.report-types-top { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+.report-types-top .report-type { height: 100%; }
+
+.paper-wrap {
+  display: flex; flex-direction: column; gap: 13px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 20% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 55%),
+    rgba(127, 127, 127, 0.04);
+}
+body[data-theme="light"] .paper-wrap {
+  background:
+    radial-gradient(ellipse at 20% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 55%),
+    rgba(24, 29, 58, 0.025);
+}
+.paper-wrap .paper { width: 100%; max-width: 920px; margin: 0 auto; }
+.paper-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 2px 2px 0; }
 .paper-toolbar .select { width: auto; min-width: 210px; height: 34px; font-size: 12px; }
+
+/* Rapor gövdesi: sol panel + önizleme */
+.reports-body { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
+@media (max-width: 1200px) { .reports-body { grid-template-columns: 1fr; } }
+.reports-side { min-width: 0; }
+.reports-side .send-card { margin: 0; }
+.reports-main { min-width: 0; }
 
 .paper {
   background: #ffffff;
