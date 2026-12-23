@@ -2430,7 +2430,10 @@
         <div class="rep-section"><span class="rep-eyebrow">Rapor Türü</span><span class="rep-line"></span><span class="rep-count">${REPORT_TYPES.length} çıktı</span></div>
         <div class="report-types report-types-top">${types}</div>
         <div class="reports-body">
-          <aside class="reports-side">${multiSendCard()}</aside>
+          <aside class="reports-side">
+            <div class="rep-section" style="margin-top:0"><span class="rep-eyebrow">Gönderim Merkezi</span><span class="rep-line"></span></div>
+            ${multiSendCard()}
+          </aside>
           <div class="reports-main">
             <div class="rep-section" style="margin-top:0"><span class="rep-eyebrow">Önizleme</span><span class="rep-line"></span><span class="rep-count">A4 · yazdırmaya hazır</span></div>
             <div class="paper-wrap">

@@ -1801,6 +1801,80 @@ body[data-theme="light"] .paper-wrap {
 .tl-totals { margin-top: 8px; text-align: right; font-size: 10.5px; letter-spacing: 0.06em; }
 .tl-foot { display: flex; justify-content: space-between; gap: 16px; margin-top: 18px; font-size: 9.5px; color: #444; align-items: flex-end; }
 .tl-receive { text-align: right; line-height: 1.9; }
+
+/* =========================================================
+   ULTRA LÜKS KATMAN · paneller, kartlar, tablolar, düğmeler
+   ========================================================= */
+@media screen {
+  /* Panel başlıkları: ince ayırıcı + parlayan ikon */
+  .card > .panel-head { padding-bottom: 12px; margin-bottom: 15px; border-bottom: 1px solid var(--line); }
+  .content-fit .card > .panel-head { padding-bottom: 0; margin-bottom: 9px; border-bottom: 0; }
+  .panel-title { letter-spacing: -0.01em; }
+  .panel-title svg { filter: drop-shadow(0 0 9px color-mix(in srgb, var(--accent) 45%, transparent)); }
+
+  /* Kart yüzeyleri */
+  .card { border-radius: 20px; }
+  .card:not(.plan-card):not(.paper) { transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease); }
+  .card:not(.plan-card):hover { border-color: var(--line-strong); }
+
+  /* İstatistik kartları */
+  .stat { transition: transform 0.22s var(--ease), box-shadow 0.22s var(--ease); }
+  .stat:hover { transform: translateY(-3px); box-shadow: 0 26px 50px -34px rgba(0, 0, 0, 0.9); }
+  .stat-value { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  /* Birincil düğmede ışık süpürmesi */
+  .btn-primary { position: relative; overflow: hidden; }
+  .btn-primary::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.35) 50%, transparent 70%);
+    transform: translateX(-130%);
+    transition: transform 0.65s var(--ease);
+    pointer-events: none;
+  }
+  .btn-primary:hover::after { transform: translateX(130%); }
+
+  /* Tablolar */
+  .data-table thead th { letter-spacing: 0.12em; }
+  .data-table tbody tr { transition: background 0.15s, box-shadow 0.15s; }
+  .data-table tbody tr:hover { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 70%, transparent); }
+
+  /* Rozetler */
+  .pill { letter-spacing: 0.06em; }
+
+  /* Boş durum */
+  .empty-icon { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 34px -26px var(--accent); }
+
+  /* Menü aktif ışıması */
+  .nav-item.active { box-shadow: inset 0 0 26px color-mix(in srgb, var(--accent) 8%, transparent), 0 10px 24px -20px var(--accent); }
+
+  /* Modal başlığı / altlığı nefes payı */
+  .modal-head { padding: 22px 26px 18px; }
+  .modal-foot { padding: 18px 26px 22px; }
+}
+body[data-theme="light"] .stat-value {
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 75%, #101426), color-mix(in srgb, var(--accent-2) 75%, #101426));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---------- Nizami yerleşim: minimum boşluk, eşit kartlar ---------- */
+@media screen {
+  .stat-grid { gap: 10px; margin-bottom: 12px; }
+  .dash-grid { gap: 10px; }
+  .dash-col { gap: 10px; }
+  .settings-grid { gap: 10px; align-items: stretch; }
+  .reports-body { gap: 10px; margin-top: 10px; }
+  .report-quick { gap: 10px; margin-bottom: 10px; }
+  .section-stack { gap: 10px; }
+  .paper-wrap { gap: 10px; }
+  .rep-section { margin: 14px 0 8px; }
+  .reports-side .send-card { height: 100%; }
+  .view:not([data-view="program"]) .card + .card,
+  .view:not([data-view="program"]) .card + .paper-wrap,
+  .view:not([data-view="program"]) .paper-wrap + .card { margin-top: 10px !important; }
+  .view:not([data-view="program"]) .page-head { padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+}
 .sheet-table td.sh-hour-col { background: #ecebe6; color: #333; font-weight: 700; }
 .sheet-table td.sh-hour-col small { font-size: 8px; font-weight: 700; color: #555; }
 .paper-foot {
@@ -3092,3 +3166,19 @@ body[data-theme="light"] .settings-tab:hover { background: rgba(24, 29, 58, 0.05
 .tt-cell .guidance-tag,
 .tt-cell .cell-note,
 .tt-cell .foreign-chip { align-self: center; text-align: center; }
+
+/* ---------- Nizami yerleşim (son söz) ---------- */
+@media screen {
+  .stat-grid { gap: 10px; margin-bottom: 12px; }
+  .dash-grid, .dash-col { gap: 10px; }
+  .settings-grid { gap: 10px; align-items: stretch; }
+  .reports-body { gap: 10px; margin-top: 10px; }
+  .report-quick { gap: 10px; margin-bottom: 10px; }
+  .section-stack { gap: 10px; }
+  .paper-wrap { gap: 10px; }
+  .rep-section { margin: 14px 0 8px; }
+  .reports-side .send-card { height: 100%; }
+  .view:not([data-view="program"]) .card + .card,
+  .view:not([data-view="program"]) .card + .paper-wrap,
+  .view:not([data-view="program"]) .paper-wrap + .card { margin-top: 10px !important; }
+}
