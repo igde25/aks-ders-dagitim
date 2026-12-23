@@ -491,6 +491,7 @@
           <td><div style="display:flex;align-items:center;gap:10px"><div class="meter"><i style="width:${pct}%"></i></div><span class="mono" style="font-size:11px">${hours} / ${cap}</span></div></td>
           <td><span class="pill"><span class="dot"></span>${c.dailyMax} saat / gün</span></td>
           <td><div class="row-actions">
+            <button class="btn-icon" data-wa-c="${c.id}" title="Programı WhatsApp grubuna gönder">${icon('upload')}</button>
             <button class="btn-icon" data-edit="${c.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${c.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -512,6 +513,17 @@
       bindSearch(root);
       root.querySelectorAll('[data-new]').forEach((b) => b.addEventListener('click', () => classForm()));
       root.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => classForm(b.dataset.edit)));
+      root.querySelectorAll('[data-wa-c]').forEach((b) => b.addEventListener('click', async () => {
+        const c = store.klass(b.dataset.waC);
+        if (!c) return;
+        if (!N.wa || !N.wa.groupSend) return;
+        b.disabled = true;
+        try {
+          await N.wa.groupSend(c);
+        } finally {
+          b.disabled = false;
+        }
+      }));
       root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
         const c = store.klass(b.dataset.del);
         if (!c) return;

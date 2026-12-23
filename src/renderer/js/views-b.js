@@ -738,6 +738,47 @@
     return dispatchSend(phone, gen.file, caption);
   }
 
+  /* Sınıf programını, eşleştirilmiş WhatsApp grubuna gönder */
+  async function sendClassToGroup(cls) {
+    if (!cls) return null;
+    const map = store.state.settings.waClassGroups || {};
+    const jid = map[cls.id];
+    if (!jid) {
+      ui.toast('Grup seçilmedi', `${cls.name} için önce WhatsApp Gönderim panelinden grup eşleştirin`, 'warn', 6000);
+      return null;
+    }
+    if (!(window.noctis && window.noctis.exportPdf && window.noctis.waLiteSendGroup)) {
+      ui.toast('Yalnızca masaüstü uygulamada', '', 'warn');
+      return null;
+    }
+    const gen = await window.noctis.exportPdf({ html: paperSchedule('class', cls), landscape: false, filename: `sinif-${normTr(cls.name)}.pdf` });
+    if (!gen || !gen.ok) { pdfDone(gen); return null; }
+    try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
+    ui.toast('Gruba gönderiliyor…', cls.name, 'info', 3000);
+    const res = await window.noctis.waLiteSendGroup({ to: jid, file: gen.file, caption: `${cls.name} ders programı` });
+    if (res && res.ok) {
+      store.log('WhatsApp gruba gönderildi: ' + cls.name, 'upload');
+      ui.toast('Gruba gönderildi', cls.name, 'success');
+    } else {
+      store.log('WhatsApp grup gönderim hatası: ' + cls.name + ' · ' + ((res && res.error) || ''), 'alert');
+      ui.toast('Gruba gönderilemedi', (res && res.error) || '', 'error', 8000);
+    }
+    return res;
+  }
+
+  /* Program ekranındaki seçili varlığı gönder: öğretmen → numara, sınıf → grup */
+  async function sendPlanEntity() {
+    const mode = planUI.mode;
+    const ent = selectedEntity();
+    if (!ent) return ui.toast('Kayıt seçilmedi', '', 'warn');
+    if (mode === 'teacher') {
+      if (!ent.phone) return ui.toast('Telefon numarası yok', 'Öğretmeni düzenleyip telefon ekleyin', 'warn');
+      return sendPdfTo(ent.phone, paperSchedule('teacher', ent), `ogretmen-${normTr(ent.name)}.pdf`, `${ent.name} ders programı`);
+    }
+    if (mode === 'class') return sendClassToGroup(ent);
+    return ui.toast('Derslik gönderimi yok', 'Sınıf veya öğretmen modunda kullanın', 'warn');
+  }
+
   /* ---------- WhatsApp gönderim paneli ---------- */
   function openWhatsAppPanel() {
     const s = store.state;
@@ -922,25 +963,7 @@
           const cls = store.klass(cid);
           ui.toast(sel.value ? 'Grup eşleştirildi' : 'Eşleştirme kaldırıldı', cls ? cls.name : '', 'success', 2500);
         }));
-        const sendGroupPdf = async (cls) => {
-          const map = store.state.settings.waClassGroups || {};
-          const jid = map[cls.id];
-          if (!jid) { ui.toast('Grup seçilmedi', cls.name + ' için önce grup seçin', 'warn'); return null; }
-          if (!(window.noctis && window.noctis.exportPdf && window.noctis.waLiteSendGroup)) { ui.toast('Yalnızca masaüstü uygulamada', '', 'warn'); return null; }
-          const gen = await window.noctis.exportPdf({ html: paperSchedule('class', cls), landscape: false, filename: `sinif-${normTr(cls.name)}.pdf` });
-          if (!gen || !gen.ok) { pdfDone(gen); return null; }
-          try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
-          ui.toast('Gruba gönderiliyor…', cls.name, 'info', 3000);
-          const res = await window.noctis.waLiteSendGroup({ to: jid, file: gen.file, caption: `${cls.name} ders programı` });
-          if (res && res.ok) {
-            store.log('WhatsApp gruba gönderildi: ' + cls.name, 'upload');
-            ui.toast('Gruba gönderildi', cls.name, 'success');
-          } else {
-            store.log('WhatsApp grup gönderim hatası: ' + cls.name + ' · ' + ((res && res.error) || ''), 'alert');
-            ui.toast('Gruba gönderilemedi', (res && res.error) || '', 'error', 8000);
-          }
-          return res;
-        };
+        const sendGroupPdf = sendClassToGroup;
         wrap.querySelectorAll('[data-grp-send]').forEach((b) => b.addEventListener('click', async () => {
           const cls = store.klass(b.dataset.grpSend);
           if (!cls) return;
@@ -965,7 +988,7 @@
       }
     });
   }
-  N.wa = { open: openWhatsAppPanel, sendTo: sendPdfTo, paper: paperSchedule };
+  N.wa = { open: openWhatsAppPanel, sendTo: sendPdfTo, paper: paperSchedule, groupSend: sendClassToGroup, entitySend: sendPlanEntity };
 
   /* PDF hazır olunca dosya yolunu panoya kopyala */
   async function pdfDone(res, label) {
@@ -1264,6 +1287,7 @@
             <div class="acc-body">
               ${otoLinks.length ? otoLinks.slice(0, 14).map((x) => `<button type="button" class="oto-link" data-oto-name="${esc(x.name)}" data-oto-lesson="${esc(x.lesson)}" data-oto-min="${x.mins}" data-oto-session="${x.session || ''}">
                 <span class="oto-link-body"><b>${esc(x.name)}</b><small>${esc(x.lesson)} · ${x.mins} dk${x.cls ? ' · ' + esc(x.cls) : ''}</small></span>
+                <span class="oto-link-wa" data-wa-oto-name="${esc(x.name)}" data-wa-oto-lesson="${esc(x.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</span>
                 <span class="oto-go">+</span>
               </button>`).join('') : `<div class="panel-sub">Birebir kaydı yok. Tanımlar → Birebir Listesi'nden ekleyin.</div>`}
             </div>
@@ -1311,6 +1335,7 @@
               </div>
               ${planUI.mode === 'teacher' ? `<button class="btn btn-ghost btn-sm ${planUI.availEdit ? 'btn-lock-active' : ''}" data-avail-edit>${icon('lock')} ${planUI.availEdit ? 'İşaretleme açık' : 'Müsaitlik işaretle'}</button>` : ''}
               <div class="spacer"></div>
+              ${entity && planUI.mode !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-entity title="${planUI.mode === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('upload')} WhatsApp</button>` : ''}
               <button class="btn btn-ghost btn-sm" data-print>${icon('eye')} Ön İzleme</button>
             </div>
             ${grid}
@@ -1335,6 +1360,8 @@
         planUI.availEdit = !planUI.availEdit;
         N.app.renderCurrent();
       });
+      const waEntBtn = root.querySelector('[data-wa-entity]');
+      if (waEntBtn) waEntBtn.addEventListener('click', () => { sendPlanEntity(); });
       const sel = root.querySelector('[data-entity]');
       if (sel) sel.addEventListener('change', () => {
         planUI.selected[planUI.mode] = sel.value;
@@ -1500,6 +1527,22 @@
       // Birebir kaydı → ders eşleştir ve yerleştirmek üzere seç
       root.querySelectorAll('[data-oto-name]').forEach((b) => b.addEventListener('click', () => {
         matchOto(b.dataset.otoName, b.dataset.otoLesson, Number(b.dataset.otoMin) || 0, Number(b.dataset.otoSession) || 0);
+      }));
+      // Birebir kartını WhatsApp'tan gönder (program ekranı · Birebir Listesi)
+      root.querySelectorAll('[data-wa-oto-name]').forEach((b) => b.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const name = b.dataset.waOtoName;
+        const lesson = b.dataset.waOtoLesson;
+        const std = (store.state.students || []).find((x) => normTr(x.name) === normTr(name));
+        if (!std) return ui.toast('Öğrenci bulunamadı', name, 'warn');
+        if (!std.phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
+        b.classList.add('sending');
+        try {
+          await sendPdfTo(std.phone, N.oto.cards(name, lesson), `birebir-${normTr(name).slice(0, 24)}-${normTr(lesson)}.pdf`, `${name} · ${lesson} birebir kartı`);
+        } finally {
+          b.classList.remove('sending');
+        }
       }));
       // Hafta gezinme
       root.querySelectorAll('[data-week]').forEach((b) => b.addEventListener('click', () => {
@@ -2021,6 +2064,56 @@
     </div>`;
   }
 
+  /* Raporlar · Birebir bölümü: her öğrenci × ders için PDF + WhatsApp gönder */
+  function birebirReport() {
+    const s = store.state;
+    const seen = new Set();
+    const rows = [];
+    const push = (name, lesson, dur, cls, note) => {
+      const k = normTr(name) + '|' + normTr(lesson);
+      if (seen.has(k)) return;
+      seen.add(k);
+      rows.push({ name, lesson, dur, cls: cls || '', note: note || '' });
+    };
+    ((s.otoSheet && s.otoSheet.lessonGroups) || []).forEach((g) => {
+      (g.students || []).forEach((st) => push(st.name, g.lesson, `${st.minutes} dk`, st.className || '', (st.notes || []).join(' · ')));
+    });
+    (s.oneToOne || []).forEach((e) => {
+      const std = store.byId('students', e.studentId);
+      const les = store.lesson(e.lessonId);
+      if (!std || !les) return;
+      const cls = std.classId && store.klass(std.classId) ? store.klass(std.classId).name : '';
+      push(std.name, les.name, `${e.hours || 1} saat`, cls, e.note || '');
+    });
+    if (!rows.length) {
+      return `<div class="card" style="margin-top:16px">
+        <div class="panel-head"><div class="panel-title">${icon('link')} Birebir</div><span class="pill">0 kart</span></div>
+        <div class="panel-sub" style="padding:14px">Birebir kaydı yok. Tanımlar → Birebir Listesi'nden Google Sheet çekin ya da kayıt ekleyin.</div>
+      </div>`;
+    }
+    return `<div class="card" style="margin-top:16px">
+      <div class="panel-head"><div class="panel-title">${icon('link')} Birebir</div><span class="pill accent">${rows.length} kart</span><span class="panel-sub">PDF indir veya doğrudan WhatsApp'tan gönder</span></div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Öğrenci</th><th>Ders</th><th>Süre</th><th>Sınıf</th><th>Telefon</th><th style="text-align:right">İşlem</th></tr></thead>
+        <tbody>${rows.map((r) => {
+          const std = (s.students || []).find((x) => normTr(x.name) === normTr(r.name));
+          const phone = std ? std.phone || '' : '';
+          return `<tr>
+            <td><div class="cell-title">${esc(r.name)}</div>${r.note ? `<div class="cell-sub">${esc(r.note)}</div>` : ''}</td>
+            <td><span class="pill accent">${esc(r.lesson)}</span></td>
+            <td><span class="mono">${esc(r.dur)}</span></td>
+            <td>${esc(r.cls || '—')}</td>
+            <td>${phone ? `<span class="mono" style="font-size:11px">${esc(phone)}</span>` : '<span class="faint">kayıtlı değil</span>'}</td>
+            <td><div class="row-actions" style="justify-content:flex-end;display:flex;gap:4px">
+              <button class="btn-icon" data-rb-pdf data-name="${esc(r.name)}" data-lesson="${esc(r.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
+              <button class="btn-icon" data-rb-wa data-name="${esc(r.name)}" data-lesson="${esc(r.lesson)}" data-phone="${esc(phone)}" title="WhatsApp'tan gönder">${icon('upload')}</button>
+            </div></td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+    </div>`;
+  }
+
   N.views.reports = {
     render() {
       const entity = reportEntity();
@@ -2047,6 +2140,7 @@
               <span class="pill"><span class="dot"></span>${reportUI.type === 'class' ? 'Sınıf' : reportUI.type === 'teacher' ? 'Öğretmen' : 'Derslik'}</span>
               <select class="select" data-report-entity>${reportEntityList().map((x) => `<option value="${x.id}" ${entity && x.id === entity.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
               ${!reportEntityList().length ? '<span class="faint" style="font-size:11px">Kayıt yok</span>' : ''}
+              ${entity && reportUI.type !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-report title="${reportUI.type === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('upload')} WhatsApp</button>` : ''}
             </div>` : reportUI.type === 'teacherSummary' ? `<div class="paper-toolbar">
               <span class="pill"><span class="dot"></span>Tarih Aralığı</span>
               <input class="input" type="date" data-range-from value="${esc(reportUI.range.from)}" style="height:34px;width:auto" />
@@ -2057,6 +2151,7 @@
             <div data-paper>${paper}</div>
           </div>
         </div>
+        ${birebirReport()}
       </section>`;
     },
     bind(root) {
@@ -2069,12 +2164,46 @@
         reportUI.entity[reportUI.type] = sel.value;
         N.app.renderCurrent();
       });
+      const waRep = root.querySelector('[data-wa-report]');
+      if (waRep) waRep.addEventListener('click', async () => {
+        const ent = reportEntity();
+        if (!ent) return;
+        waRep.disabled = true;
+        try {
+          if (reportUI.type === 'teacher') {
+            if (!ent.phone) return ui.toast('Telefon numarası yok', 'Öğretmeni düzenleyip telefon ekleyin', 'warn');
+            await sendPdfTo(ent.phone, paperSchedule('teacher', ent), `ogretmen-${normTr(ent.name)}.pdf`, `${ent.name} ders programı`);
+          } else if (reportUI.type === 'class') {
+            await sendClassToGroup(ent);
+          }
+        } finally {
+          waRep.disabled = false;
+        }
+      });
       const rf = root.querySelector('[data-range-from]');
       const rt = root.querySelector('[data-range-to]');
       if (rf) rf.addEventListener('change', () => { reportUI.range.from = rf.value; N.app.renderCurrent(); });
       if (rt) rt.addEventListener('change', () => { reportUI.range.to = rt.value; N.app.renderCurrent(); });
       const rc = root.querySelector('[data-range-clear]');
       if (rc) rc.addEventListener('click', () => { reportUI.range = { from: '', to: '' }; N.app.renderCurrent(); });
+      /* Birebir bölümü: PDF ve WhatsApp gönder */
+      root.querySelectorAll('[data-rb-pdf]').forEach((b) => b.addEventListener('click', async () => {
+        if (!(window.noctis && window.noctis.exportPdf)) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
+        b.disabled = true;
+        const res = await window.noctis.exportPdf({ html: N.oto.cards(b.dataset.name, b.dataset.lesson), landscape: false, filename: `birebir-${normTr(b.dataset.name).slice(0, 24)}-${normTr(b.dataset.lesson)}.pdf` });
+        b.disabled = false;
+        pdfDone(res, 'Birebir kartı hazır');
+      }));
+      root.querySelectorAll('[data-rb-wa]').forEach((b) => b.addEventListener('click', async () => {
+        const phone = b.dataset.phone || '';
+        if (!phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
+        b.disabled = true;
+        try {
+          await sendPdfTo(phone, N.oto.cards(b.dataset.name, b.dataset.lesson), `birebir-${normTr(b.dataset.name).slice(0, 24)}-${normTr(b.dataset.lesson)}.pdf`, `${b.dataset.name} · ${b.dataset.lesson} birebir kartı`);
+        } finally {
+          b.disabled = false;
+        }
+      }));
       root.querySelector('[data-print]').addEventListener('click', () => {
         const paper = root.querySelector('.paper');
         if (!paper) return ui.toast('Yazdırılacak içerik yok', '', 'warn');

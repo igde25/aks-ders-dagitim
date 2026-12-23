@@ -2448,6 +2448,14 @@ button.missing-item:hover { border-color: var(--line-strong); }
 .oto-link-body { min-width: 0; flex: 1; }
 .oto-link-body b { display: block; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .oto-link-body small { display: block; font-size: 8.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oto-link-wa {
+  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px;
+  color: var(--faint); flex: none; opacity: 0.6;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.oto-link-wa svg { width: 11px; height: 11px; }
+.oto-link-wa:hover { opacity: 1; background: rgba(16, 185, 129, 0.16); color: #047857; }
+.oto-link-wa.sending { opacity: 1; color: #047857; animation: aks-pulse 1s ease-in-out infinite; }
 .oto-go { color: var(--accent); font-weight: 700; font-size: 13px; flex: none; }
 .oto-lessons { display: flex; flex-direction: column; gap: 6px; }
 .oto-acc { margin-bottom: 0; }

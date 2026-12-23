@@ -412,9 +412,38 @@ function createWindow() {
           } catch (e) { waLiteRes = { api: false, panel: false, imp: false, error: String(e) }; }
           try { await import('@whiskeysockets/baileys'); waLiteRes.imp = true; } catch (e) { console.log('WALITE_IMPORT_ERR', String(e && e.message)); }
           console.log('SMOKE_WALITE', JSON.stringify(waLiteRes));
+          /* Her yerde WhatsApp gönder düğmeleri var mı */
+          let waBtns = { teachers: 0, classes: 0, students: 0, reports: 0, plan: 0, planOto: 0 };
+          try {
+            waBtns = await win.webContents.executeJavaScript(`(() => {
+              const out = {};
+              N.app.go('teachers'); out.teachers = document.querySelectorAll('[data-wa-t]').length;
+              N.app.go('classes'); out.classes = document.querySelectorAll('[data-wa-c]').length;
+              N.app.go('students');
+              out.students = document.querySelectorAll('[data-wa-b]').length;
+              if (!out.students) {
+                // Test profilinde öğrenci yoksa geçici bir kayıtla düğmeyi doğrula, sonra geri al
+                const orig = (N.store.state.students || []).slice();
+                N.store.mutate((s) => { s.students = [{ id: '__wa_probe', name: 'WhatsApp Deneme', classId: (s.classes[0] || {}).id || '', number: 999, phone: '' }]; }, { silent: true });
+                N.app.renderCurrent();
+                out.students = document.querySelectorAll('[data-wa-b]').length;
+                out.probe = true;
+                N.store.mutate((s) => { s.students = orig; }, { silent: true });
+                N.app.renderCurrent();
+              }
+              N.app.go('reports'); out.reports = document.querySelectorAll('[data-rb-wa]').length + document.querySelectorAll('[data-wa-report]').length;
+              N.app.go('program');
+              out.plan = document.querySelectorAll('[data-wa-entity]').length + document.querySelectorAll('[data-wa-teacher]').length;
+              out.planOto = document.querySelectorAll('[data-wa-oto-name]').length;
+              N.app.go('dashboard');
+              return out;
+            })()`);
+          } catch (e) { waBtns = { error: String(e) }; }
+          console.log('SMOKE_WABTN', JSON.stringify(waBtns));
           const allViews = Object.values(result.views).every(Boolean);
           const waLiteOk = waLiteRes.api && waLiteRes.status && waLiteRes.panel && waLiteRes.imp;
-          app.exit(result.ready && allViews && result.bounds && result.validation && result.quickDrag && result.lock && result.planModal && result.programsModal && result.printModal && result.planRules && result.diff && result.dayRuleRespected && result.teacherDailyRespected && result.theme === 'light' && errors.length === 0 && result.errors.length === 0 && pdfRes && pdfRes.ok && waLiteOk ? 0 : 1);
+          const waBtnOk = waBtns.teachers > 0 && waBtns.classes > 0 && waBtns.students > 0 && waBtns.reports >= 1 && waBtns.plan >= 1;
+          app.exit(result.ready && allViews && result.bounds && result.validation && result.quickDrag && result.lock && result.planModal && result.programsModal && result.printModal && result.planRules && result.diff && result.dayRuleRespected && result.teacherDailyRespected && result.theme === 'light' && errors.length === 0 && result.errors.length === 0 && pdfRes && pdfRes.ok && waLiteOk && waBtnOk ? 0 : 1);
         } catch (err) {
           console.error('SMOKE_FAIL', err && err.message);
           app.exit(1);
