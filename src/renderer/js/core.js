@@ -77,6 +77,51 @@
         t = setTimeout(() => fn.apply(this, args), wait);
       };
     },
+    /* ---- İsim eşleştirme: ad-soyad parça uyumu + harf benzerliği ---- */
+    nameKey(v) {
+      return String(v == null ? '' : v).trim().toLocaleLowerCase('tr')
+        .replace(/[\u0307]/g, '')
+        .replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g')
+        .replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c')
+        .replace(/[^a-z0-9]+/g, ' ').trim();
+    },
+    lev(a, b) {
+      const m = a.length, n = b.length;
+      if (!m) return n;
+      if (!n) return m;
+      let prev = [];
+      for (let j = 0; j <= n; j++) prev[j] = j;
+      for (let i = 1; i <= m; i++) {
+        const cur = [i];
+        for (let j = 1; j <= n; j++) {
+          cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        }
+        prev = cur;
+      }
+      return prev[n];
+    },
+    nameSim(a, b) {
+      const x = this.nameKey(a), y = this.nameKey(b);
+      if (!x || !y) return 0;
+      if (x === y) return 1;
+      const base = Math.max(x.length, y.length) || 1;
+      let score = 1 - this.lev(x, y) / base;
+      const xt = x.split(' '), yt = y.split(' ');
+      const covered = xt.filter((w) => yt.some((v) => v === w || (w.length > 2 && v.startsWith(w)) || (v.length > 2 && w.startsWith(v)))).length;
+      score = Math.max(score, (covered / Math.max(xt.length, yt.length)) * 0.92);
+      return score;
+    },
+    samePerson(a, b) { return this.nameSim(a, b) >= 0.72; },
+    matchName(query, list, get) {
+      if (!this.nameKey(query)) return null;
+      const key = get || ((x) => x.name);
+      let best = null, bestS = 0;
+      for (const item of list || []) {
+        const sc = this.nameSim(query, key(item));
+        if (sc > bestS) { bestS = sc; best = item; }
+      }
+      return bestS >= 0.72 ? best : null;
+    },
     hash(str) {
       let h = 0;
       for (const ch of String(str)) h = (h * 31 + ch.charCodeAt(0)) | 0;

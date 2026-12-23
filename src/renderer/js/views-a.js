@@ -1013,7 +1013,7 @@
               cls = st.classes.find((c) => trNorm(c.name) === trNorm(clsName));
               if (!cls) { cls = { id: uid('cls'), name: clsName, level: 'Genel', dailyMax: 8 }; st.classes.push(cls); }
             }
-            let std = st.students.find((x) => trNorm(x.name) === trNorm(name));
+            let std = N.util.matchName(name, st.students);
             if (!std) {
               std = { id: uid('std'), name, classId: cls ? cls.id : '', number: 100 + st.students.length, phone: '' };
               st.students.push(std);
@@ -1047,7 +1047,7 @@
     const total = Number(std.birebirCredit) || 0;
     const byLesson = new Map();
     ((s.otoSheet && s.otoSheet.lessonGroups) || []).forEach((g) => {
-      const st = (g.students || []).find((x) => trNorm(x.name) === trNorm(std.name));
+      const st = (g.students || []).find((x) => N.util.samePerson(x.name, std.name));
       if (st) byLesson.set(trNorm(g.lesson), Number(st.minutes) || 0);
     });
     (s.oneToOne || []).forEach((e) => {
@@ -1065,8 +1065,7 @@
   /* Birebir ders kartı: öğrenci, ders, öğretmen, ders saati, süre, derslik */
   function buildOtoCards(rawName, rawLesson) {
     const s = store.state;
-    const std = (s.students || []).find((x) => trNorm(x.name) === trNorm(rawName))
-      || (s.students || []).find((x) => trNorm(x.name).startsWith(trNorm(rawName)) || trNorm(rawName).startsWith(trNorm(x.name)));
+    const std = N.util.matchName(rawName, s.students);
     const les = s.lessons.find((l) => trNorm(l.name) === trNorm(rawLesson))
       || s.lessons.find((l) => trNorm(l.name).startsWith(trNorm(rawLesson)) || trNorm(rawLesson).startsWith(trNorm(l.name)));
     const asg = std && les ? s.assignments.find((a) => a.lessonId === les.id && a.classIds.includes(std.classId)) : null;
@@ -1106,7 +1105,7 @@
     const groups = (s.otoSheet && s.otoSheet.lessonGroups) || [];
     const added = [];
     groups.forEach((g) => {
-      if (g.students.some((st) => trNorm(st.name) === trNorm(rawName))) {
+      if (g.students.some((st) => N.util.samePerson(st.name, rawName))) {
         added.push(trNorm(g.lesson));
         push(g.lesson);
       }
@@ -1114,7 +1113,7 @@
     (s.oneToOne || []).forEach((e) => {
       const std = store.byId('students', e.studentId);
       const les = store.lesson(e.lessonId);
-      if (!std || !les || trNorm(std.name) !== trNorm(rawName)) return;
+      if (!std || !les || !N.util.samePerson(std.name, rawName)) return;
       if (added.includes(trNorm(les.name))) return;
       added.push(trNorm(les.name));
       push(les.name);
@@ -1159,9 +1158,7 @@
     const weekMonday = N.util.weekStart(new Date());
     const days = s.settings.days || [];
     const cards = pairs.map((p) => {
-      const nm = trNorm(p.name);
-      const std = (s.students || []).find((x) => trNorm(x.name) === nm)
-        || (s.students || []).find((x) => trNorm(x.name).startsWith(nm) || nm.startsWith(trNorm(x.name)));
+      const std = N.util.matchName(p.name, s.students);
       const ln = trNorm(p.lesson);
       const les = s.lessons.find((l) => trNorm(l.name) === ln)
         || s.lessons.find((l) => trNorm(l.name).startsWith(ln) || ln.startsWith(trNorm(l.name)));
@@ -1314,7 +1311,7 @@
       }));
       root.querySelectorAll('[data-oto-wa]').forEach((b) => b.addEventListener('click', async () => {
         if (!N.wa || !N.wa.sendTo) return;
-        const std = (store.state.students || []).find((x) => trNorm(x.name) === trNorm(b.dataset.name));
+        const std = N.util.matchName(b.dataset.name, store.state.students);
         if (!std) return ui.toast('Öğrenci bulunamadı', b.dataset.name, 'warn');
         if (!std.phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
         b.disabled = true;

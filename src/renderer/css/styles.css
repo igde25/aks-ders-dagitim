@@ -2779,3 +2779,50 @@ body[data-theme="light"] { color-scheme: light; }
 .bulk-row .input, .bulk-row .select { width: 140px; height: 32px; font-size: 12px; }
 .bulk-row .btn { flex: none; }
 @media (max-width: 640px) { .bulk-row { flex-wrap: wrap; } .bulk-row .input, .bulk-row .select { flex: 1; } }
+
+/* ---------- Ayarlar · sekmeler ---------- */
+.settings-tabs {
+  display: flex; gap: 5px; flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-2);
+  width: max-content; max-width: 100%;
+}
+.settings-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 34px; padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px; font-weight: 600;
+  cursor: pointer;
+  transition: color .16s var(--ease), background .16s, border-color .16s, box-shadow .16s;
+}
+.settings-tab svg { width: 14px; height: 14px; }
+.settings-tab:hover { color: var(--text); background: rgba(127, 127, 127, 0.07); }
+.settings-tab.active {
+  color: var(--text);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: 0 8px 20px -16px var(--accent);
+}
+.settings-grid[data-active="genel"] > [data-stab]:not([data-stab="genel"]),
+.settings-grid[data-active="zaman"] > [data-stab]:not([data-stab="zaman"]),
+.settings-grid[data-active="gorunum"] > [data-stab]:not([data-stab="gorunum"]),
+.settings-grid[data-active="islemler"] > [data-stab]:not([data-stab="islemler"]),
+.settings-grid[data-active="veri"] > [data-stab]:not([data-stab="veri"]) { display: none; }
+body[data-theme="light"] .settings-tab:hover { background: rgba(24, 29, 58, 0.05); }
+
+/* ---------- Program hücresi: içerik ortada ---------- */
+.tt-cell { justify-content: center; }
+.tt-cell .lesson-chip { text-align: center; padding: 5px 8px; }
+.tt-cell .lesson-chip b,
+.tt-cell .lesson-chip small { text-align: center; }
+.tt-cell .blocked-tag,
+.tt-cell .guidance-tag,
+.tt-cell .cell-note,
+.tt-cell .foreign-chip { align-self: center; text-align: center; }

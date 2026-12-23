@@ -274,26 +274,29 @@
     return { ok: true };
   }
 
-  function openManualLesson(day, hour, cls) {
+  function openManualLesson(day, hour, cls, teacher) {
     const s = store.state;
     const dayName = s.settings.days[day] || ('Gün ' + (day + 1));
     const lessonNames = s.lessons.map((l) => `<option value="${esc(l.name)}"></option>`).join('');
     const teacherNames = s.teachers.map((t) => `<option value="${esc(t.name)}"></option>`).join('');
     const armed = store.assignment(planUI.armed);
     const qLes = armed ? store.lesson(armed.lessonId) : null;
-    const qTea = armed ? store.teacher(armed.teacherId) : null;
+    const qTea = teacher || (armed ? store.teacher(armed.teacherId) : null);
     const qRoom = armed && armed.roomId ? armed.roomId : '';
 
     ui.modal({
       title: 'Manuel Ders Ekle',
-      sub: `${cls.name} · ${dayName} · ${hour + 1}. saat`,
+      sub: `${cls ? cls.name : teacher ? teacher.name : ''} · ${dayName} · ${hour + 1}. saat`,
       body: `<div class="form-grid">
+        ${cls ? '' : `<div class="field span-2"><label>Sınıf</label>
+          <select class="select" name="class">${s.classes.map((c) => `<option value="${c.id}" ${planUI.classPick === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        </div>`}
         <div class="field span-2"><label>Ders</label>
           <input class="input" name="lesson" list="manualLessons" value="${esc(qLes ? qLes.name : '')}" placeholder="Ders adı yazın ya da listeden seçin" autocomplete="off" />
           <datalist id="manualLessons">${lessonNames}</datalist>
         </div>
         <div class="field span-2"><label>Öğretmen</label>
-          <input class="input" name="teacher" list="manualTeachers" value="${esc(qTea ? qTea.name : '')}" placeholder="Öğretmen seçin ya da yazın (boş bırakılabilir)" autocomplete="off" />
+          <input class="input" name="teacher" list="manualTeachers" value="${esc(qTea ? qTea.name : '')}" placeholder="Öğretmen seçin ya da yazın (boş bırakılabilir)" autocomplete="off" ${teacher ? 'disabled' : ''} />
           <datalist id="manualTeachers">${teacherNames}</datalist>
         </div>
         <div class="field"><label>Derslik</label>
@@ -311,12 +314,13 @@
         const roomSelect = wrap.querySelector('[name="room"]');
 
         lessonInput.addEventListener('change', () => {
+          if (!cls) return;
           const lesson = store.state.lessons.find((l) => l.name.toLocaleLowerCase('tr') === lessonInput.value.trim().toLocaleLowerCase('tr'));
           if (!lesson) return;
           const asg = store.state.assignments.find((a) => a.classIds.length === 1 && a.classIds[0] === cls.id && a.lessonId === lesson.id);
           if (asg) {
             const t = store.teacher(asg.teacherId);
-            if (t) teacherInput.value = t.name;
+            if (t && !teacher) teacherInput.value = t.name;
             if (asg.roomId) roomSelect.value = asg.roomId;
           }
         });
@@ -324,8 +328,10 @@
         wrap.querySelector('[data-save]').addEventListener('click', () => {
           const lessonText = lessonInput.value.trim();
           if (!lessonText) return ui.toast('Ders adı gerekli', 'Bir ders yazın ya da seçin.', 'error');
+          const targetCls = cls || store.klass(wrap.querySelector('[name="class"]').value);
+          if (!targetCls) return ui.toast('Sınıf seçin', '', 'error');
           const res = commitManualPlacement({
-            cls,
+            cls: targetCls,
             day,
             hour,
             lessonText,
@@ -334,7 +340,7 @@
           });
           if (!res.ok) return ui.toast('Yerleştirilemedi', res.reason, 'error');
           close();
-          ui.toast('Ders yerleştirildi', `${cls.name} · ${dayName} · ${hour + 1}. saat`, 'success');
+          ui.toast('Ders yerleştirildi', `${targetCls.name} · ${dayName} · ${hour + 1}. saat`, 'success');
         });
       }
     });
@@ -403,7 +409,7 @@
   /* =====================================================
      PROGRAM
      ===================================================== */
-  const planUI = { mode: 'class', selected: { class: null, teacher: null, room: null }, teacherPick: null, armed: null, availEdit: false, collapsed: { pool: false, missing: false }, sideHidden: false, viewWeek: null, birebirMinutes: null };
+  const planUI = { mode: 'class', selected: { class: null, teacher: null, room: null }, teacherPick: null, classPick: null, armed: null, availEdit: false, collapsed: { pool: false, missing: false }, sideHidden: false, viewWeek: null, birebirMinutes: null };
 
   const normTr = (v) => String(v == null ? '' : v).trim().toLowerCase()
     .replace(/ı/g, 'i').replace(/İ/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g')
@@ -412,8 +418,7 @@
   /* Birebir kaydını uygulama verisiyle eşleştir: öğrenci → sınıf, ders → atama */
   function matchOto(rawName, rawLesson, mins, session) {
     const s = store.state;
-    const std = (s.students || []).find((x) => normTr(x.name) === normTr(rawName))
-      || (s.students || []).find((x) => normTr(x.name).startsWith(normTr(rawName)) || normTr(rawName).startsWith(normTr(x.name)));
+    const std = N.util.matchName(rawName, s.students);
     if (!std) return ui.toast('Öğrenci eşleşmedi', `${rawName} öğrenci listesinde yok.`, 'warn');
     if (!std.classId) return ui.toast('Öğrencinin sınıfı yok', std.name, 'warn');
     const les = s.lessons.find((l) => normTr(l.name) === normTr(rawLesson))
@@ -1009,6 +1014,11 @@
         ? (entity ? entity.id : null)
         : (planUI.teacherPick && s.teachers.some((t) => t.id === planUI.teacherPick) ? planUI.teacherPick : (s.teachers[0] ? s.teachers[0].id : null));
       if (planUI.mode === 'class') planUI.teacherPick = pickedTeacherId;
+      /* Öğretmen görünümünde sağ panel sınıf verisini gösterir */
+      const pickedClassId = planUI.mode === 'teacher'
+        ? (planUI.classPick && s.classes.some((c) => c.id === planUI.classPick) ? planUI.classPick : (s.classes[0] ? s.classes[0].id : null))
+        : null;
+      if (planUI.mode === 'teacher') planUI.classPick = pickedClassId;
       const teacherCardsHtml = (activeId) => `<div class="lux-tcards">${s.teachers.map((t) => {
         const rem = s.assignments.filter((a) => a.teacherId === t.id)
           .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length), 0);
@@ -1019,10 +1029,22 @@
           <span class="lux-tcard-wa" data-wa-teacher="${t.id}" title="WhatsApp'tan program gönder">${icon('whatsapp')}</span>
         </button>`;
       }).join('')}</div>`;
+      const classCardsHtml = (activeId) => `<div class="lux-tcards">${s.classes.map((c) => {
+        const n = (s.students || []).filter((x) => x.classId === c.id).length;
+        const rem = s.assignments.filter((a) => a.classIds.includes(c.id))
+          .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length), 0);
+        return `<button type="button" class="lux-tcard ${c.id === activeId ? 'active' : ''}" data-pick-class="${c.id}" title="${esc(c.name)}${c.level ? ' · ' + esc(c.level) : ''}">
+          ${ui.avatar(c.name, N.gradFor(c.name))}
+          <span class="lux-tcard-body"><b>${esc(c.name)}</b><small>${n} öğrenci</small></span>
+          <span class="lux-tcard-count ${rem ? '' : 'zero'}" title="Yerleşmeyen ders saati">${rem}</span>
+        </button>`;
+      }).join('')}</div>`;
 
       /* Otomatik arma: grid'den ÖNCE hesapla ki hücre durumları doğru yansısın */
       if (!isPast && entity && pickedTeacherId && (planUI.mode === 'class' || planUI.mode === 'teacher')) {
-        const pool0 = s.assignments.filter((a) => a.teacherId === pickedTeacherId && (planUI.mode !== 'class' || a.classIds.includes(entity.id)));
+        const pool0 = s.assignments.filter((a) => planUI.mode === 'class'
+          ? a.teacherId === pickedTeacherId && a.classIds.includes(entity.id)
+          : a.teacherId === entity.id && (!pickedClassId || a.classIds.includes(pickedClassId)));
         const avail0 = pool0.filter((a) => Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length) > 0);
         if (!avail0.some((a) => a.id === planUI.armed)) { planUI.armed = avail0[0] ? avail0[0].id : null; planUI.birebirMinutes = null; }
       }
@@ -1113,29 +1135,43 @@
       let palette = '';
       if (!isPast && entity && (planUI.mode === 'class' || planUI.mode === 'teacher')) {
         const teacherId = pickedTeacherId;
+        const pickedClass = pickedClassId ? store.klass(pickedClassId) : null;
 
-        const pool = s.assignments.filter((a) => a.teacherId === teacherId && (planUI.mode !== 'class' || a.classIds.includes(entity.id)));
+        const pool = s.assignments.filter((a) => planUI.mode === 'class'
+          ? a.teacherId === teacherId && a.classIds.includes(entity.id)
+          : a.teacherId === entity.id && (!pickedClassId || a.classIds.includes(pickedClassId)));
         const withRem = pool.map((a) => ({
           a,
           rem: Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length)
         })).sort((x, y) => y.rem - x.rem);
 
-        /* --- Öğretmen seçici (açılır liste) + kartlar --- */
-        const teacherBlock = `<div class="lux-teacher-pick">
-            <span class="lux-label">Öğretmen Seç</span>
-            <select class="select lux-select" data-plan-teacher>${s.teachers.map((t) => `<option value="${t.id}" ${t.id === teacherId ? 'selected' : ''}>${esc(t.name)} · ${esc(t.branch)}</option>`).join('')}</select>
-          </div>
-          ${teacherCardsHtml(teacherId)}`;
+        /* --- Sol seçime göre ters panel: sınıf → öğretmen, öğretmen → sınıf --- */
+        const pickBlock = planUI.mode === 'class'
+          ? `<div class="lux-teacher-pick">
+              <span class="lux-label">Öğretmen Seç</span>
+              <select class="select lux-select" data-plan-teacher>${s.teachers.map((t) => `<option value="${t.id}" ${t.id === teacherId ? 'selected' : ''}>${esc(t.name)} · ${esc(t.branch)}</option>`).join('')}</select>
+            </div>
+            ${teacherCardsHtml(teacherId)}`
+          : `<div class="lux-teacher-pick">
+              <span class="lux-label">Sınıf Seç</span>
+              <select class="select lux-select" data-plan-class>${s.classes.map((c) => `<option value="${c.id}" ${c.id === pickedClassId ? 'selected' : ''}>${esc(c.name)} · ${esc(c.level || '')}</option>`).join('')}</select>
+            </div>
+            ${classCardsHtml(pickedClassId)}`;
 
-        /* --- Öğretmenin sınıfları --- */
+        /* --- Eşleşen karşı taraf rozetleri --- */
         const teacherClasses = [];
-        pool.forEach((a) => (a.classIds || []).forEach((cid) => {
-          const k = store.klass(cid);
-          if (k && !teacherClasses.some((c) => c.id === cid)) teacherClasses.push(k);
-        }));
-        const classChips = teacherClasses.length
-          ? teacherClasses.map((c) => `<span class="lux-class-chip">${icon('cap')} ${esc(c.name)}</span>`).join('')
-          : `<span class="lux-class-chip muted">sınıf yok</span>`;
+        const classTeachers = [];
+        pool.forEach((a) => {
+          (a.classIds || []).forEach((cid) => {
+            const k = store.klass(cid);
+            if (k && !teacherClasses.some((c) => c.id === cid)) teacherClasses.push(k);
+          });
+          const t = store.teacher(a.teacherId);
+          if (t && !classTeachers.some((x) => x.id === t.id)) classTeachers.push(t);
+        });
+        const chipHtml = planUI.mode === 'class'
+          ? (teacherClasses.length ? teacherClasses.map((c) => `<span class="lux-class-chip">${icon('cap')} ${esc(c.name)}</span>`).join('') : `<span class="lux-class-chip muted">sınıf yok</span>`)
+          : (classTeachers.length ? classTeachers.map((t) => `<span class="lux-class-chip">${icon('users')} ${esc(t.name)}</span>`).join('') : `<span class="lux-class-chip muted">öğretmen yok</span>`);
 
         /* --- Ders listesi --- */
         const items = withRem.map(({ a, rem }) => {
@@ -1153,9 +1189,9 @@
         }).join('');
 
         palette = `<div class="card panel lux-panel ${planUI.collapsed.pool ? 'collapsed' : ''}">
-          <div class="panel-head"><button class="panel-menu" data-side-toggle title="Sağ paneli gizle / aç">☰</button><div class="panel-title">${icon('zap')} Ders Havuzu</div><span class="panel-sub">${planUI.mode === 'class' ? esc(entity.name) : 'atanan dersler'}</span><button class="panel-collapse" data-collapse="pool" title="Daralt / genişlet"></button></div>
-          ${teacherBlock}
-          <div class="lux-classes">${classChips}</div>
+          <div class="panel-head"><button class="panel-menu" data-side-toggle title="Sağ paneli gizle / aç">☰</button><div class="panel-title">${icon('zap')} Ders Havuzu</div><span class="panel-sub">${esc(entity.name)}${planUI.mode === 'teacher' && pickedClass ? ' · ' + esc(pickedClass.name) : ''}</span><button class="panel-collapse" data-collapse="pool" title="Daralt / genişlet"></button></div>
+          ${pickBlock}
+          <div class="lux-classes">${chipHtml}</div>
           <div class="lux-list">${items || '<div class="panel-sub">Bu seçim için ders yok.</div>'}</div>
           <div class="plan-hint" style="margin-top:12px">Dersi <b>seçin</b>, programda boş hücreye <b>tıklayın</b> — yazılsın. Tekrar tıklayınca <b>kaldırılsın</b>.</div>
         </div>`;
@@ -1414,6 +1450,7 @@
           const hour = parseInt(cell.dataset.hour, 10);
           if (planUI.armed) return tryPlaceAssignment(store.assignment(planUI.armed), day, hour, cell);
           if (planUI.mode === 'class') openManualLesson(day, hour, entity);
+          else if (planUI.mode === 'teacher') openManualLesson(day, hour, null, entity);
         });
       });
 
@@ -1466,6 +1503,18 @@
         planUI.armed = null;
         N.app.renderCurrent();
       });
+      // Sınıf açılır listesi + sınıf kartları (öğretmen görünümü)
+      const planClass = root.querySelector('[data-plan-class]');
+      if (planClass) planClass.addEventListener('change', () => {
+        planUI.classPick = planClass.value;
+        planUI.armed = null;
+        N.app.renderCurrent();
+      });
+      root.querySelectorAll('[data-pick-class]').forEach((b) => b.addEventListener('click', () => {
+        planUI.classPick = b.dataset.pickClass;
+        planUI.armed = null;
+        N.app.renderCurrent();
+      }));
       // Birebir kaydı → ders eşleştir ve yerleştirmek üzere seç (tıkla) / sürükle
       root.querySelectorAll('[data-oto-name]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -1488,7 +1537,7 @@
         ev.preventDefault();
         const name = b.dataset.waOtoName;
         const lesson = b.dataset.waOtoLesson;
-        const std = (store.state.students || []).find((x) => normTr(x.name) === normTr(name));
+        const std = N.util.matchName(name, store.state.students);
         if (!std) return ui.toast('Öğrenci bulunamadı', name, 'warn');
         if (!std.phone) return ui.toast('Telefon numarası yok', 'Öğrenciyi düzenleyip telefon ekleyin', 'warn');
         b.classList.add('sending');
@@ -1523,6 +1572,8 @@
      RAPORLAR
      ===================================================== */
   const reportUI = { type: 'class', entity: { class: null, teacher: null, room: null }, range: { from: '', to: '' } };
+  /* Raporlar · toplu gönderim seçimi (öğretmen id'leri + "ad|ders" anahtarları) */
+  const sendUI = { teachers: new Set(), oto: new Set() };
 
   const REPORT_TYPES = [
     { id: 'sheet', name: 'Çarşaf Ders Programı', sub: 'Tüm öğretmenler · gün × saat', ic: 'table' },
@@ -2053,7 +2104,7 @@
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Öğrenci</th><th>Ders</th><th>Süre</th><th>Sınıf</th><th>Kredi</th><th>Telefon</th><th style="text-align:right">İşlem</th></tr></thead>
         <tbody>${rows.map((r) => {
-          const std = (s.students || []).find((x) => normTr(x.name) === normTr(r.name));
+          const std = N.util.matchName(r.name, s.students);
           const phone = std ? std.phone || '' : '';
           const cred = std && N.oto && N.oto.credit ? N.oto.credit(std) : null;
           return `<tr>
@@ -2070,6 +2121,39 @@
           </tr>`;
         }).join('')}</tbody>
       </table></div>
+    </div>`;
+  }
+
+  /* Raporlar · Toplu Gönderim kartı: öğretmen ve birebir kayıtlarını çoklu seç, tek tıkla yolla */
+  function multiSendCard() {
+    const s = store.state;
+    const teachers = s.teachers || [];
+    const pairs = (N.oto && N.oto.pairs) ? N.oto.pairs() : [];
+    const tIds = new Set(teachers.map((t) => t.id));
+    sendUI.teachers.forEach((id) => { if (!tIds.has(id)) sendUI.teachers.delete(id); });
+    const pKeys = new Set(pairs.map((p) => p.name + '|' + p.lesson));
+    sendUI.oto.forEach((k) => { if (!pKeys.has(k)) sendUI.oto.delete(k); });
+    const count = sendUI.teachers.size + sendUI.oto.size;
+    return `<div class="card panel" style="margin-top:16px">
+      <div class="panel-head">
+        <div class="panel-title">${icon('whatsapp')} Toplu Gönderim</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="pill accent" data-send-count>${count} seçili</span>
+          <button class="btn btn-primary btn-sm" data-send-many ${count ? '' : 'disabled'}>${icon('whatsapp')} Seçilenlere Gönder</button>
+        </div>
+      </div>
+      <div class="send-group">
+        <div class="send-group-head"><b>${icon('users')} Öğretmenler</b><button class="btn btn-quiet btn-sm" data-send-all="teachers">Tümünü seç</button><button class="btn btn-quiet btn-sm" data-send-none="teachers">Temizle</button></div>
+        <div class="send-chips">${teachers.map((t) => `<button type="button" class="send-chip ${sendUI.teachers.has(t.id) ? 'active' : ''}" data-send-t="${t.id}" title="${esc(t.name)}${t.branch ? ' · ' + esc(t.branch) : ''}">
+          <span class="send-check">${icon('check')}</span><b>${esc(t.name)}</b>${t.phone ? '' : '<small>tel yok</small>'}
+        </button>`).join('') || '<span class="panel-sub">Öğretmen yok.</span>'}</div>
+      </div>
+      <div class="send-group">
+        <div class="send-group-head"><b>${icon('link')} Birebir</b><button class="btn btn-quiet btn-sm" data-send-all="oto">Tümünü seç</button><button class="btn btn-quiet btn-sm" data-send-none="oto">Temizle</button></div>
+        <div class="send-chips">${pairs.map((p) => { const k = p.name + '|' + p.lesson; return `<button type="button" class="send-chip ${sendUI.oto.has(k) ? 'active' : ''}" data-send-o="${esc(k)}" title="${esc(p.name)} · ${esc(p.lesson)}">
+          <span class="send-check">${icon('check')}</span><b>${esc(p.name)}</b><span class="send-sub">${esc(p.lesson)}</span>
+        </button>`; }).join('') || '<span class="panel-sub">Birebir kaydı yok.</span>'}</div>
+      </div>
     </div>`;
   }
 
@@ -2111,6 +2195,7 @@
           </div>
         </div>
         ${birebirReport()}
+        ${multiSendCard()}
       </section>`;
     },
     bind(root) {
@@ -2163,6 +2248,61 @@
           b.disabled = false;
         }
       }));
+      /* Toplu gönderim: çoklu seçim + tek tıkla gönder */
+      const syncSend = () => {
+        const n = sendUI.teachers.size + sendUI.oto.size;
+        const pill = root.querySelector('[data-send-count]');
+        if (pill) pill.textContent = n + ' seçili';
+        const sb = root.querySelector('[data-send-many]');
+        if (sb) sb.disabled = !n;
+      };
+      root.querySelectorAll('[data-send-t]').forEach((b) => b.addEventListener('click', () => {
+        const id = b.dataset.sendT;
+        if (sendUI.teachers.has(id)) sendUI.teachers.delete(id); else sendUI.teachers.add(id);
+        b.classList.toggle('active');
+        syncSend();
+      }));
+      root.querySelectorAll('[data-send-o]').forEach((b) => b.addEventListener('click', () => {
+        const k = b.dataset.sendO;
+        if (sendUI.oto.has(k)) sendUI.oto.delete(k); else sendUI.oto.add(k);
+        b.classList.toggle('active');
+        syncSend();
+      }));
+      root.querySelectorAll('[data-send-all]').forEach((b) => b.addEventListener('click', () => {
+        if (b.dataset.sendAll === 'teachers') (store.state.teachers || []).forEach((t) => sendUI.teachers.add(t.id));
+        else ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => sendUI.oto.add(p.name + '|' + p.lesson));
+        N.app.renderCurrent();
+      }));
+      root.querySelectorAll('[data-send-none]').forEach((b) => b.addEventListener('click', () => {
+        if (b.dataset.sendNone === 'teachers') sendUI.teachers.clear(); else sendUI.oto.clear();
+        N.app.renderCurrent();
+      }));
+      const sendMany = root.querySelector('[data-send-many]');
+      if (sendMany) sendMany.addEventListener('click', async () => {
+        if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
+        const jobs = [];
+        (store.state.teachers || []).forEach((t) => { if (sendUI.teachers.has(t.id)) jobs.push({ kind: 'teacher', t }); });
+        ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => { if (sendUI.oto.has(p.name + '|' + p.lesson)) jobs.push({ kind: 'oto', p }); });
+        if (!jobs.length) return;
+        sendMany.disabled = true;
+        let ok = 0, skip = 0;
+        for (let i = 0; i < jobs.length; i++) {
+          const j = jobs[i];
+          ui.toast('Gönderiliyor…', `${i + 1} / ${jobs.length}`, 'info', 2000);
+          if (j.kind === 'teacher') {
+            if (!j.t.phone) { skip++; continue; }
+            await sendPdfTo(j.t.phone, paperSchedule('teacher', j.t), `ogretmen-${normTr(j.t.name)}.pdf`, `${j.t.name} ders programı`);
+          } else {
+            const std = N.util.matchName(j.p.name, store.state.students);
+            if (!std || !std.phone) { skip++; continue; }
+            await sendPdfTo(std.phone, N.oto.cards(j.p.name, j.p.lesson), `birebir-${normTr(j.p.name).slice(0, 24)}-${normTr(j.p.lesson)}.pdf`, `${j.p.name} · ${j.p.lesson} birebir kartı`);
+          }
+          ok++;
+        }
+        sendMany.disabled = false;
+        ui.toast('Toplu gönderim bitti', `${ok} gönderildi${skip ? ` · ${skip} atlandı (telefon yok)` : ''}`, skip ? 'warn' : 'success', 6000);
+      });
+
       root.querySelector('[data-print]').addEventListener('click', () => {
         const paper = root.querySelector('.paper');
         if (!paper) return ui.toast('Yazdırılacak içerik yok', '', 'warn');
@@ -2194,6 +2334,14 @@
     { id: 'magma', name: 'Magma', c: 'linear-gradient(135deg,#fb7185,#f59e0b,#e879f9)' },
     { id: 'emerald', name: 'Zümrüt', c: 'linear-gradient(135deg,#a3e635,#22d3ee,#34d399)' },
     { id: 'sapphire', name: 'Safir', c: 'linear-gradient(135deg,#60a5fa,#22d3ee,#818cf8)' }
+  ];
+  const settingsUI = { tab: 'genel' };
+  const SETTING_TABS = [
+    { id: 'genel', name: 'Genel', ic: 'cap' },
+    { id: 'zaman', name: 'Zaman', ic: 'clock' },
+    { id: 'gorunum', name: 'Görünüm', ic: 'palette' },
+    { id: 'islemler', name: 'İşlemler', ic: 'layers' },
+    { id: 'veri', name: 'Veri', ic: 'db' }
   ];
 
   function scheduleNote(st) {
@@ -2259,14 +2407,15 @@
       }).join('');
       return `<section class="view" data-view="settings">
         ${head('Ayarlar', 'Kurum bilgileri, zaman yapısı, görünüm ve veri yönetimi', '', 'Sistem')}
-        <div class="settings-grid">
-          <div class="card panel">
+        <div class="settings-tabs">${SETTING_TABS.map((t) => `<button class="settings-tab ${settingsUI.tab === t.id ? 'active' : ''}" data-stab-btn="${t.id}">${icon(t.ic)} ${t.name}</button>`).join('')}</div>
+        <div class="settings-grid" data-active="${settingsUI.tab}">
+          <div class="card panel" data-stab="genel">
             <div class="panel-head"><div class="panel-title">${icon('cap')} Kurum Bilgileri</div></div>
             <div class="field" style="margin-bottom:14px"><label>Kurum Adı</label><input class="input" data-setting="school" value="${esc(s.settings.school)}" /></div>
             <div class="field"><label>Eğitim Öğretim Yılı</label><input class="input" data-setting="year" value="${esc(s.settings.year)}" /></div>
           </div>
 
-          <div class="card panel panel-zaman">
+          <div class="card panel panel-zaman" data-stab="zaman">
             <div class="panel-head">
               <div class="panel-title">${icon('clock')} Zaman Yapısı</div>
               <span class="mode-badge ${manual ? 'man' : 'auto'}">${manual ? 'MANUEL' : 'OTOMATİK'}</span>
@@ -2325,7 +2474,7 @@
             <div class="form-note" id="schedulePreview">${scheduleNote(s.settings)}</div>
           </div>
 
-          <div class="card panel">
+          <div class="card panel" data-stab="genel">
             <div class="panel-head"><div class="panel-title">${icon('users')} Rehberlik Dersi</div></div>
             <div class="setting-row">
               <div class="setting-info"><b>Rehberlik aktif</b><small>Belirlenen saat tüm sınıflarda rehberlik olarak ayrılır; otomatik planlama ve elle yerleştirme o saate ders koymaz.</small></div>
@@ -2349,7 +2498,7 @@
             </div>
           </div>
 
-          <div class="card panel">
+          <div class="card panel" data-stab="gorunum">
             <div class="panel-head"><div class="panel-title">${icon('palette')} Görünüm</div></div>
             <div class="setting-row" style="padding-top:0">
               <div class="setting-info"><b>Tema</b><small>Açık gündüz teması ya da neon gece.</small></div>
@@ -2382,7 +2531,7 @@
             <div class="form-note" style="margin-top:8px">PNG, JPG veya SVG yükleyebilirsiniz · Önerilen: 512×512</div>
           </div>
 
-          <div class="card panel">
+          <div class="card panel" data-stab="islemler">
             <div class="panel-head"><div class="panel-title">${icon('layers')} Toplu Değişiklikler</div></div>
             <div class="setting-info" style="margin-bottom:12px"><b>Tek tuşla toplu güncelleme</b><small>Seçtiğiniz değer ilgili tüm kayıtlara uygulanır.</small></div>
             <div class="bulk-list">
@@ -2409,7 +2558,7 @@
             </div>
           </div>
 
-          <div class="card panel">
+          <div class="card panel" data-stab="islemler">
             <div class="panel-head"><div class="panel-title">${icon('target')} Birebir Kredi</div></div>
             <div class="setting-info" style="margin-bottom:10px"><b>Tüm Öğrencilere Kredi</b><small>Buraya yazdığınız kredi, kayıtlı tüm öğrencilere otomatik yazılır. Her 30 dk birebir 1, 60 dk 2 kredi düşer.</small></div>
             <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
@@ -2419,7 +2568,7 @@
             <div class="form-note" style="margin-top:8px">Yeni öğrenci kayıtlarında da bu değer varsayılan gelir.</div>
           </div>
 
-          <div class="card panel">
+          <div class="card panel" data-stab="veri">
             <div class="panel-head"><div class="panel-title">${icon('db')} Veri Yönetimi</div></div>
             <div class="setting-row">
               <div class="setting-info"><b>Yedek al</b><small>Tüm verileri JSON dosyası olarak dışa aktarır.</small></div>
@@ -2435,7 +2584,7 @@
             </div>
           </div>
 
-          <div class="card panel danger-zone span-2">
+          <div class="card panel danger-zone span-2" data-stab="veri">
             <div class="panel-head"><div class="panel-title">${icon('alert')} Tehlikeli Bölge</div></div>
             <div class="setting-row" style="padding-top:0">
               <div class="setting-info"><b>Çalışma alanını sıfırla</b><small>Tüm ders, öğretmen, sınıf, derslik ve program verileri silinir; örnek veri yeniden yüklenir.</small></div>
@@ -2443,7 +2592,7 @@
             </div>
           </div>
 
-          <div class="card panel span-2">
+          <div class="card panel span-2" data-stab="genel">
             <div class="about-card">
               <div class="about-mark">${s.settings.logo ? `<img src="${s.settings.logo}" alt="Logo" />` : icon('logo')}</div>
               <div><h4>AKS</h4><p>Haftalık ders dağıtım stüdyosu · v1.0.0 · Electron üzerinde yerel çalışır.</p></div>
@@ -2455,6 +2604,12 @@
       </section>`;
     },
     bind(root) {
+      root.querySelectorAll('[data-stab-btn]').forEach((b) => b.addEventListener('click', () => {
+        settingsUI.tab = b.dataset.stabBtn;
+        root.querySelectorAll('[data-stab-btn]').forEach((x) => x.classList.toggle('active', x === b));
+        const grid = root.querySelector('.settings-grid');
+        if (grid) grid.dataset.active = settingsUI.tab;
+      }));
       const s = store.state;
       const SCHED_KEYS = ['dayStart', 'lessonMin', 'breakMin', 'lunchAfter', 'lunchMin', 'eveningAfter', 'eveningMin'];
       root.querySelectorAll('[data-setting]').forEach((inp) => {
