@@ -2657,3 +2657,116 @@ body[data-theme="light"] .bb-cls { background: rgba(24, 29, 58, 0.05); }
 .oto-card-grid > div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed #ddd; padding-bottom: 5px; }
 .oto-card-grid span { font-size: 10.5px; color: #777; }
 .oto-card-grid b { font-size: 11.5px; text-align: right; }
+
+/* =========================================================
+   MODERN LÜKS KATMAN · 2026
+   Katmanlı derinlik · keskin tipografi · ince hareket dili
+   ========================================================= */
+:root {
+  --ring: color-mix(in srgb, var(--accent) 62%, transparent);
+  --shadow-soft: 0 1px 2px rgba(3, 5, 12, 0.3), 0 26px 60px -44px rgba(3, 5, 12, 0.9);
+  --shadow-lift: 0 2px 4px rgba(3, 5, 12, 0.24), 0 36px 74px -42px rgba(3, 5, 12, 0.95);
+  --hairline: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  color-scheme: dark;
+}
+body[data-theme="light"] { color-scheme: light; }
+
+@media screen {
+  /* ---- Tipografi: optik hizalama, tabular sayılar ---- */
+  body { text-rendering: optimizeLegibility; }
+  h1, h2, h3, h4 { letter-spacing: -0.015em; }
+  .page-head h2 { letter-spacing: -0.022em; }
+  .stat-value, .mono, .data-table td, .week-label b, .bb-credit b { font-variant-numeric: tabular-nums; }
+
+  /* ---- Yüzeyler: katmanlı derinlik + üst ışık çizgisi ---- */
+  .card { box-shadow: var(--shadow-soft), var(--hairline); }
+  .card::before {
+    content: "";
+    position: absolute; inset: 0 0 auto 0; height: 1px;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 35%, transparent), transparent);
+    pointer-events: none;
+  }
+  .modal {
+    border-radius: 22px;
+    box-shadow: 0 60px 140px -50px rgba(0, 0, 0, 0.95), 0 0 90px -55px color-mix(in srgb, var(--accent-2) 60%, transparent), var(--hairline);
+  }
+  .modal-head h3 { letter-spacing: -0.018em; }
+  .toast { border-radius: 14px; }
+
+  /* ---- Odak halkası (erişilebilirlik) ---- */
+  .btn:focus-visible, .btn-icon:focus-visible, .nav-item:focus-visible, .choice:focus-visible,
+  .segmented button:focus-visible, .swatch:focus-visible, .day-chip:focus-visible,
+  .report-type:focus-visible, .quick:focus-visible, .acc summary:focus-visible, .oto-link:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .input:focus-visible, .select:focus-visible, .textarea:focus-visible { outline: none; }
+
+  /* ---- Düğmeler ---- */
+  .btn { border-radius: 12px; }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2) 52%, var(--accent-3));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 12px 28px -14px color-mix(in srgb, var(--accent-2) 85%, transparent);
+  }
+  .btn-primary:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 18px 38px -16px color-mix(in srgb, var(--accent-2) 95%, transparent); }
+  .btn-icon { border-radius: 9px; transition: background 0.15s, color 0.15s, transform 0.15s; }
+  .btn-icon:hover { transform: translateY(-1px); }
+
+  /* ---- Form ---- */
+  .input, .select, .textarea { border-radius: 11px; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14); }
+  input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
+  .field > label { letter-spacing: 0.12em; }
+
+  /* ---- Tablolar ---- */
+  .data-table tbody tr { transition: background 0.14s ease; }
+
+  /* ---- Segment ---- */
+  .segmented { border-radius: 12px; }
+  .segmented button { border-radius: 9px; }
+  .segmented button.active { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), 0 8px 18px -14px var(--accent); }
+
+  /* ---- Akordiyon ---- */
+  .acc summary { border-radius: 9px; transition: background 0.15s ease; }
+  .acc summary:hover { background: rgba(127, 127, 127, 0.06); }
+
+  /* ---- İnce kaydırma çubuğu ---- */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+
+  /* ---- Mikro-etkileşim ---- */
+  .nav-item, .chip, .pill { -webkit-user-select: none; user-select: none; }
+  .nav-item svg { transition: transform 0.18s var(--ease), color 0.18s; }
+  .nav-item:hover svg { transform: translateY(-1px); }
+  .nav-item.active svg { color: var(--accent); }
+  :where(button, [role="button"], summary) { -webkit-tap-highlight-color: transparent; }
+}
+
+/* ---- Açık tema: aynı sistem, gündüz ---- */
+@media screen {
+  body[data-theme="light"] {
+    --shadow-soft: 0 1px 2px rgba(24, 29, 58, 0.05), 0 28px 62px -48px rgba(24, 29, 58, 0.5);
+    --shadow-lift: 0 2px 4px rgba(24, 29, 58, 0.05), 0 38px 74px -46px rgba(24, 29, 58, 0.55);
+    --hairline: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+  body[data-theme="light"] .card { box-shadow: var(--shadow-soft), var(--hairline); }
+  body[data-theme="light"] .modal { box-shadow: 0 50px 120px -50px rgba(24, 29, 58, 0.55), 0 0 80px -55px color-mix(in srgb, var(--accent-2) 55%, transparent), var(--hairline); }
+  body[data-theme="light"] .acc summary:hover { background: rgba(24, 29, 58, 0.05); }
+  body[data-theme="light"] .input,
+  body[data-theme="light"] .select,
+  body[data-theme="light"] .textarea { box-shadow: inset 0 1px 2px rgba(24, 29, 58, 0.06); }
+}
+
+/* ---- Hareket azaltma ---- */
+@media (prefers-reduced-motion: reduce) {
+  .orb { animation: none; }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---- backdrop-filter desteklenmezse okunabilir yüzeyler ---- */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card { background: rgba(13, 16, 29, 0.94); }
+  body[data-theme="light"] .card { background: rgba(255, 255, 255, 0.96); }
+}
