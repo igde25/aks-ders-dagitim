@@ -1092,16 +1092,16 @@
       /* --- Hafta gezinme / geçmiş program --- */
       const currentWeekKey = N.util.weekKey(new Date());
       const history = (s.weekHistory || []).slice().sort((a, b) => a.weekStart.localeCompare(b.weekStart));
-      const weekKeys = [...new Set([...history.map((h) => h.weekStart), currentWeekKey])].sort();
-      if (planUI.viewWeek && !weekKeys.includes(planUI.viewWeek)) planUI.viewWeek = null;
       const viewingWeek = planUI.viewWeek || currentWeekKey;
       const isPast = viewingWeek !== currentWeekKey;
+      const isFuture = viewingWeek > currentWeekKey;
       const snap = isPast ? history.find((h) => h.weekStart === viewingWeek) : null;
+      /* Kayıtlı hafta yoksa bu haftanın programı birebir kopya olarak gösterilir */
+      const isCopy = isPast && !snap;
       const srcPlacements = snap ? (snap.placements || []) : s.placements;
       const weekMonday = new Date(viewingWeek + 'T00:00:00');
-      const wi = weekKeys.indexOf(viewingWeek);
-      const prevWeek = wi > 0 ? weekKeys[wi - 1] : null;
-      const nextWeek = wi < weekKeys.length - 1 ? weekKeys[wi + 1] : null;
+      const prevWeek = N.util.weekKey(N.util.addDays(weekMonday, -7));
+      const nextWeek = N.util.weekKey(N.util.addDays(weekMonday, 7));
       const conflicts = isPast ? new Set() : N.plan.conflicts(s);
 
       const placements = entity ? placementsFor(planUI.mode, entity.id, srcPlacements) : [];
@@ -1291,8 +1291,8 @@
 
       if (isPast) {
         palette = `<div class="card panel">
-          <div class="panel-head"><div class="panel-title">${icon('calendar')} Geçmiş Hafta</div><span class="pill">${N.util.fmtDate(weekMonday)}</span></div>
-          <div class="panel-sub">Bu haftanın kayıtlı programı görüntüleniyor (salt okunur). Düzenlemek için bu haftaya dönün.</div>
+          <div class="panel-head"><div class="panel-title">${icon('calendar')} ${isFuture ? 'Gelecek Hafta' : 'Geçmiş Hafta'}</div><span class="pill">${N.util.fmtDate(weekMonday)}</span></div>
+          <div class="panel-sub">${isCopy ? 'Bu hafta için kayıt yok · bu haftanın programı birebir kopya olarak gösteriliyor (salt okunur).' : 'Bu haftanın kayıtlı programı görüntüleniyor (salt okunur).'}</div>
           <button class="btn btn-ghost btn-sm" style="margin-top:10px" data-week="${currentWeekKey}">${icon('refresh')} Bu haftaya dön</button>
         </div>`;
       }
@@ -1396,9 +1396,9 @@
                 ${list.map((x) => `<option value="${x.id}" ${entity && x.id === entity.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}
               </select>
               <div class="week-nav">
-                <button class="btn-icon" data-week="${prevWeek || ''}" ${prevWeek ? '' : 'disabled'} title="Önceki hafta">‹</button>
-                <span class="week-label"><b>${N.util.fmtDate(weekMonday)}</b><small>${isPast ? 'geçmiş hafta' : 'bu hafta'}</small></span>
-                <button class="btn-icon" data-week="${nextWeek || ''}" ${nextWeek ? '' : 'disabled'} title="Sonraki hafta">›</button>
+                <button class="btn-icon" data-week="${prevWeek}" title="Önceki hafta">‹</button>
+                <span class="week-label"><b>${N.util.fmtDate(weekMonday)}</b><small>${!isPast ? 'bu hafta' : isFuture ? 'gelecek hafta' : isCopy ? 'kopya hafta' : 'geçmiş hafta'}</small></span>
+                <button class="btn-icon" data-week="${nextWeek}" title="Sonraki hafta">›</button>
               </div>
               ${planUI.mode === 'teacher' ? `<button class="btn btn-ghost btn-sm ${planUI.availEdit ? 'btn-lock-active' : ''}" data-avail-edit>${icon('lock')} ${planUI.availEdit ? 'İşaretleme açık' : 'Müsaitlik işaretle'}</button>` : ''}
               <div class="spacer"></div>

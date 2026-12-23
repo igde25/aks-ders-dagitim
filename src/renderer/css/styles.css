@@ -1700,6 +1700,28 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
 .t-hours summary { padding: 9px 11px; }
 .t-hours .acc-body { padding: 0 8px 8px; max-height: 180px; overflow: auto; }
 .th-table td, .th-table th { font-size: 11px; }
+
+/* ---------- Çarşaf başlıkları: grafit gri + renkli vurgu ---------- */
+.sheet-table th {
+  background: linear-gradient(180deg, #565d6d, #3c424f);
+  border-color: #2d313b;
+  color: #fff;
+  letter-spacing: 0.1em;
+}
+.sheet-table th.sh-hour-col {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 62%, #3c424f), color-mix(in srgb, var(--accent-2) 42%, #2b303a));
+  border-color: #2d313b;
+  color: #fff;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
+}
+.sheet-table th.sh-teacher-col { color: #fff; }
+.sheet-table th.sh-teacher-col small { color: rgba(255, 255, 255, 0.62); }
+.sheet-table th.sh-day-col,
+.sheet-table td.sh-day-col {
+  background: linear-gradient(180deg, #565d6d, #3c424f);
+  border-color: #2d313b;
+  color: #fff;
+}
 .paper-foot {
   margin-top: 26px;
   padding-top: 10px;
