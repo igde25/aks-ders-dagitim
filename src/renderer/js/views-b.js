@@ -435,12 +435,14 @@
       planUI.armed = null;
       planUI.birebirMinutes = null;
       N.app.renderCurrent();
-      return ui.toast('Dersin saatleri tamam', `${std.name} · ${les.name} için haftalık saati Atamalar'dan artırın`, 'info');
+      ui.toast('Dersin saatleri tamam', `${std.name} · ${les.name} için haftalık saati Atamalar'dan artırın`, 'info');
+      return null;
     }
     planUI.armed = asg.id;
     planUI.birebirMinutes = session && session > 0 && session < 60 ? session : null;
     N.app.renderCurrent();
-    ui.toast('Ders seçildi', `${std.name} · ${les.name}${planUI.birebirMinutes ? ' · ' + planUI.birebirMinutes + ' dk' : ''} · yeşil hücreye tıklayın`, 'success');
+    ui.toast('Ders seçildi', `${std.name} · ${les.name}${planUI.birebirMinutes ? ' · ' + planUI.birebirMinutes + ' dk' : ''} · boş hücreye tıklayın`, 'success');
+    return asg.id;
   }
 
   function entityList(mode) {
@@ -754,21 +756,21 @@
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('users')} Öğretmen Programları</div>
-          ${s.teachers.map((t) => `<div class="wa-row"><b>${esc(t.name)}</b><small>${esc(t.branch || '')}</small><input class="input wa-phone" data-phone-key="teacher:${t.id}" value="${esc(t.phone || '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="teacher" data-id="${t.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="teacher" data-id="${t.id}">${icon('upload')} Gönder</button></div>`).join('')}
+          ${s.teachers.map((t) => `<div class="wa-row"><b>${esc(t.name)}</b><small>${esc(t.branch || '')}</small><input class="input wa-phone" data-phone-key="teacher:${t.id}" value="${esc(t.phone || '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="teacher" data-id="${t.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="teacher" data-id="${t.id}">${icon('whatsapp')} Gönder</button></div>`).join('')}
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('cap')} Sınıf Programları</div>
-          ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${esc(c.level || '')}</small><input class="input wa-phone" data-phone-key="class:${c.id}" value="" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="class" data-id="${c.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="class" data-id="${c.id}">${icon('upload')} Gönder</button></div>`).join('')}
+          ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${esc(c.level || '')}</small><input class="input wa-phone" data-phone-key="class:${c.id}" value="" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="class" data-id="${c.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="class" data-id="${c.id}">${icon('whatsapp')} Gönder</button></div>`).join('')}
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('users')} Sınıf → WhatsApp Grupları</div>
           <div class="wa-grp-bar">
             <button class="btn btn-ghost btn-sm" data-wa-groups>${icon('link')} Grupları Getir</button>
-            <button class="btn btn-ghost btn-sm" data-wa-grp-all>${icon('upload')} Eşleşen Tüm Gruplara Gönder</button>
+            <button class="btn btn-ghost btn-sm" data-wa-grp-all>${icon('whatsapp')} Eşleşen Tüm Gruplara Gönder</button>
           </div>
           <div class="panel-sub" style="margin-bottom:6px">Her sınıfa bir WhatsApp grubu eşleştirin; gönderim doğrudan o gruba gider.</div>
           <div class="wa-grp-list">
-            ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${(s.students || []).filter((x) => x.classId === c.id).length} öğrenci</small><select class="select wa-grp-sel" data-grp-for="${c.id}"><option value="">— grup seçin —</option>${grpOpts(c.id)}</select><button class="btn btn-ghost btn-sm" data-grp-send="${c.id}">${icon('upload')} Gönder</button></div>`).join('') || '<div class="panel-sub">Sınıf yok.</div>'}
+            ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${(s.students || []).filter((x) => x.classId === c.id).length} öğrenci</small><select class="select wa-grp-sel" data-grp-for="${c.id}"><option value="">— grup seçin —</option>${grpOpts(c.id)}</select><button class="btn btn-ghost btn-sm" data-grp-send="${c.id}">${icon('whatsapp')} Gönder</button></div>`).join('') || '<div class="panel-sub">Sınıf yok.</div>'}
           </div>
         </div>
         <div class="wa-sec">
@@ -776,7 +778,7 @@
           ${otoGroups.length ? otoGroups.slice(0, 8).map((lg) => lg.students.slice(0, 5).map((st) => {
             const std = (s.students || []).find((x) => normTr(x.name) === normTr(st.name));
             const key = `oto:${st.name}|${lg.lesson}`;
-            return `<div class="wa-row"><b>${esc(st.name)}</b><small>${esc(lg.lesson)} · ${st.minutes} dk</small><input class="input wa-phone" data-phone-key="${esc(key)}" value="${esc(std ? std.phone || '' : '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-oto data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-oto-send data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('upload')} Gönder</button></div>`;
+            return `<div class="wa-row"><b>${esc(st.name)}</b><small>${esc(lg.lesson)} · ${st.minutes} dk</small><input class="input wa-phone" data-phone-key="${esc(key)}" value="${esc(std ? std.phone || '' : '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-oto data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-oto-send data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('whatsapp')} Gönder</button></div>`;
           }).join('')).join('') : '<div class="panel-sub">Birebir verisi yok. Tanımlar → Birebir Listesi\'nden Google Sheet çekin.</div>'}
         </div>
       </div>`,
@@ -1014,7 +1016,7 @@
           ${ui.avatar(t.name, N.gradFor(t.name))}
           <span class="lux-tcard-body"><b>${esc(t.name)}</b><small>${esc(t.branch || 'Öğretmen')}</small></span>
           <span class="lux-tcard-count ${rem ? '' : 'zero'}" title="Yerleşmeyen ders saati">${rem}</span>
-          <span class="lux-tcard-wa" data-wa-teacher="${t.id}" title="WhatsApp'tan program gönder">${icon('upload')}</span>
+          <span class="lux-tcard-wa" data-wa-teacher="${t.id}" title="WhatsApp'tan program gönder">${icon('whatsapp')}</span>
         </button>`;
       }).join('')}</div>`;
 
@@ -1222,9 +1224,9 @@
           <details class="acc" ${otoLinks.length ? 'open' : ''}>
             <summary>${icon('link')} Birebir Listesi <span class="pill">${otoLinks.length}</span></summary>
             <div class="acc-body">
-              ${otoLinks.length ? otoLinks.slice(0, 14).map((x) => `<button type="button" class="oto-link" data-oto-name="${esc(x.name)}" data-oto-lesson="${esc(x.lesson)}" data-oto-min="${x.mins}" data-oto-session="${x.session || ''}">
+              ${otoLinks.length ? `<div class="panel-sub" style="margin-bottom:6px">Kartı boş hücreye <b>sürükleyip bırakın</b> ya da <b>seçip hücreye tıklayın</b>.</div>` + otoLinks.slice(0, 14).map((x) => `<button type="button" class="oto-link" draggable="true" data-oto-name="${esc(x.name)}" data-oto-lesson="${esc(x.lesson)}" data-oto-min="${x.mins}" data-oto-session="${x.session || ''}">
                 <span class="oto-link-body"><b>${esc(x.name)}</b><small>${esc(x.lesson)} · ${x.mins} dk${x.cls ? ' · ' + esc(x.cls) : ''}</small></span>
-                <span class="oto-link-wa" data-wa-oto-name="${esc(x.name)}" data-wa-oto-lesson="${esc(x.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</span>
+                <span class="oto-link-wa" data-wa-oto-name="${esc(x.name)}" data-wa-oto-lesson="${esc(x.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('whatsapp')}</span>
                 <span class="oto-go">+</span>
               </button>`).join('') : `<div class="panel-sub">Birebir kaydı yok. Tanımlar → Birebir Listesi'nden ekleyin.</div>`}
             </div>
@@ -1272,7 +1274,7 @@
               </div>
               ${planUI.mode === 'teacher' ? `<button class="btn btn-ghost btn-sm ${planUI.availEdit ? 'btn-lock-active' : ''}" data-avail-edit>${icon('lock')} ${planUI.availEdit ? 'İşaretleme açık' : 'Müsaitlik işaretle'}</button>` : ''}
               <div class="spacer"></div>
-              ${entity && planUI.mode !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-entity title="${planUI.mode === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('upload')} WhatsApp</button>` : ''}
+              ${entity && planUI.mode !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-entity title="${planUI.mode === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('whatsapp')} WhatsApp</button>` : ''}
               <button class="btn btn-ghost btn-sm" data-print>${icon('eye')} Ön İzleme</button>
             </div>
             ${grid}
@@ -1381,7 +1383,10 @@
           const day = parseInt(cell.dataset.day, 10);
           const hour = parseInt(cell.dataset.hour, 10);
 
-          if (payload.kind === 'assignment') {
+          if (payload.kind === 'oto') {
+            const asgId = matchOto(payload.name, payload.lesson, Number(payload.mins) || 0, Number(payload.session) || 0);
+            if (asgId) tryPlaceAssignment(store.assignment(asgId), day, hour, null);
+          } else if (payload.kind === 'assignment') {
             tryPlaceAssignment(store.assignment(payload.id), day, hour, cell);
           } else if (payload.kind === 'placement') {
             const p = store.state.placements.find((x) => x.id === payload.id);
@@ -1461,10 +1466,22 @@
         planUI.armed = null;
         N.app.renderCurrent();
       });
-      // Birebir kaydı → ders eşleştir ve yerleştirmek üzere seç
-      root.querySelectorAll('[data-oto-name]').forEach((b) => b.addEventListener('click', () => {
-        matchOto(b.dataset.otoName, b.dataset.otoLesson, Number(b.dataset.otoMin) || 0, Number(b.dataset.otoSession) || 0);
-      }));
+      // Birebir kaydı → ders eşleştir ve yerleştirmek üzere seç (tıkla) / sürükle
+      root.querySelectorAll('[data-oto-name]').forEach((b) => {
+        b.addEventListener('click', () => {
+          matchOto(b.dataset.otoName, b.dataset.otoLesson, Number(b.dataset.otoMin) || 0, Number(b.dataset.otoSession) || 0);
+        });
+        b.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData('text/plain', JSON.stringify({
+            kind: 'oto',
+            name: b.dataset.otoName,
+            lesson: b.dataset.otoLesson,
+            mins: Number(b.dataset.otoMin) || 0,
+            session: Number(b.dataset.otoSession) || 0
+          }));
+          e.dataTransfer.effectAllowed = 'copy';
+        });
+      });
       // Birebir kartını WhatsApp'tan gönder (program ekranı · Birebir Listesi)
       root.querySelectorAll('[data-wa-oto-name]').forEach((b) => b.addEventListener('click', async (ev) => {
         ev.stopPropagation();
@@ -1783,6 +1800,7 @@
     const s = store.state;
     const days = s.settings.days.slice(0, s.settings.activeDays);
     const hours = s.settings.hoursPerDay;
+    const weekMonday = N.util.weekStart(new Date());
     const teachers = s.teachers;
     const flow = N.schedule.day(s.settings).flow.filter((x) => x.kind === 'lesson');
     const timeOf = (h) => {
@@ -1814,11 +1832,11 @@
             const cls = (a.classIds || []).map((cid) => (store.klass(cid) || {}).name).filter(Boolean).join(',');
             const rm = a.roomId ? store.room(a.roomId) : null;
             const sub = [cls, rm ? rm.name : ''].filter(Boolean).join(' / ');
-            return `<b>${esc(lessonShort(a.lessonId))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}`;
+            return `<b class="cell-strong">${esc(sub)}</b><small class="cell-lesson">${esc(lessonShort(a.lessonId))}</small>`;
           }).join('');
           return `<td class="sh-cell filled">${inner}</td>`;
         }).join('');
-        rows.push(`<tr class="sh-row ${h === 0 ? 'day-start' : ''} ${di % 2 ? 'day-alt' : ''}">${h === 0 ? `<td class="sh-day-col" rowspan="${hours}">${esc(d)}</td>` : ''}<td class="sh-hour-col">${h + 1}<small>${timeOf(h)}</small></td>${cells}</tr>`);
+        rows.push(`<tr class="sh-row ${h === 0 ? 'day-start' : ''} ${di % 2 ? 'day-alt' : ''}">${h === 0 ? `<td class="sh-day-col" rowspan="${hours}">${esc(d)}<small class="sh-day-date">${N.util.fmtDate(N.util.addDays(weekMonday, di))}</small></td>` : ''}<td class="sh-hour-col">${h + 1}<small>${timeOf(h)}</small></td>${cells}</tr>`);
       }
     });
 
@@ -1840,6 +1858,7 @@
     const s = store.state;
     const days = s.settings.days.slice(0, s.settings.activeDays);
     const hours = s.settings.hoursPerDay;
+    const weekMonday = N.util.weekStart(new Date());
     const flow = N.schedule.day(s.settings).flow;
     const timeOfHour = (h) => {
       const f = flow.find((x) => x.kind === 'lesson' && x.hour === h);
@@ -1859,24 +1878,25 @@
         if (!ps.length) return '<td></td>';
         const content = ps.map((p) => {
           const a = store.assignment(p.assignmentId);
-          const second = type === 'class' ? teacherName(a.teacherId) : classNames(a.classIds);
           const rm = type !== 'room' && a.roomId ? store.room(a.roomId) : null;
-          return `<b>${esc(lessonName(a.lessonId))}</b><small>${esc(second)}${rm ? ' / ' + esc(rm.name) : ''}</small>`;
+          const top = classNames(a.classIds) + (rm ? ' / ' + rm.name : '');
+          const tea = type === 'class' ? teacherName(a.teacherId) : '';
+          return `<b class="cell-strong">${esc(top)}</b><small class="cell-lesson">${esc(lessonName(a.lessonId))}${tea ? ' · ' + esc(tea) : ''}</small>`;
         }).join('<hr style="border:0;border-top:1px dashed #ddd;margin:3px 0">');
         return `<td class="filled">${content}</td>`;
       }).join('');
       rows.push(`<tr><td class="hour"><b>${h + 1}</b><small>${timeOfHour(h)}</small></td>${cells}</tr>`);
     }
-    const title = type === 'class' ? 'Sınıf' : type === 'teacher' ? 'Öğretmen' : 'Derslik';
+    const title = type === 'class' ? 'Sayın Sınıfım' : type === 'teacher' ? 'Sayın Öğretmenim' : 'Derslik';
     return `<div class="paper">
       <div class="paper-head">
         <div class="school">${esc(s.settings.school)}</div>
         <h1>Haftalık Ders Programı</h1>
         <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${esc(N.util.todayLabel())}</div>
       </div>
-      <div class="paper-title"><h2>${title}: ${esc(entity.name)}</h2><span>AKS v1.0 · Ultra Edition</span></div>
+      <div class="paper-title"><h2>${title}${entity ? ' · ' + esc(entity.name) : ''}</h2><span>AKS v1.0 · Ultra Edition</span></div>
       <table>
-        <thead><tr><th style="width:34px">Saat</th>${days.map((d) => `<th>${esc(d)}</th>`).join('')}</tr></thead>
+        <thead><tr><th style="width:34px">Saat</th>${days.map((d, di) => `<th>${esc(d)}<small class="th-date">${N.util.fmtDate(N.util.addDays(weekMonday, di))}</small></th>`).join('')}</tr></thead>
         <tbody>${rows.join('')}</tbody>
       </table>
       <div class="paper-foot"><span>${esc(s.settings.school)} · Haftalık Ders Dağıtım Çizelgesi</span></div>
@@ -2045,7 +2065,7 @@
             <td>${phone ? `<span class="mono" style="font-size:11px">${esc(phone)}</span>` : '<span class="faint">kayıtlı değil</span>'}</td>
             <td><div class="row-actions" style="justify-content:flex-end;display:flex;gap:4px">
               <button class="btn-icon" data-rb-pdf data-name="${esc(r.name)}" data-lesson="${esc(r.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
-              <button class="btn-icon" data-rb-wa data-name="${esc(r.name)}" data-lesson="${esc(r.lesson)}" data-phone="${esc(phone)}" title="WhatsApp'tan gönder">${icon('upload')}</button>
+              <button class="btn-icon" data-rb-wa data-name="${esc(r.name)}" data-lesson="${esc(r.lesson)}" data-phone="${esc(phone)}" title="WhatsApp'tan gönder">${icon('whatsapp')}</button>
             </div></td>
           </tr>`;
         }).join('')}</tbody>
@@ -2079,7 +2099,7 @@
               <span class="pill"><span class="dot"></span>${reportUI.type === 'class' ? 'Sınıf' : reportUI.type === 'teacher' ? 'Öğretmen' : 'Derslik'}</span>
               <select class="select" data-report-entity>${reportEntityList().map((x) => `<option value="${x.id}" ${entity && x.id === entity.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
               ${!reportEntityList().length ? '<span class="faint" style="font-size:11px">Kayıt yok</span>' : ''}
-              ${entity && reportUI.type !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-report title="${reportUI.type === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('upload')} WhatsApp</button>` : ''}
+              ${entity && reportUI.type !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-report title="${reportUI.type === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('whatsapp')} WhatsApp</button>` : ''}
             </div>` : reportUI.type === 'teacherSummary' ? `<div class="paper-toolbar">
               <span class="pill"><span class="dot"></span>Tarih Aralığı</span>
               <input class="input" type="date" data-range-from value="${esc(reportUI.range.from)}" style="height:34px;width:auto" />
@@ -2363,6 +2383,16 @@
           </div>
 
           <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('target')} Birebir Kredi</div></div>
+            <div class="setting-info" style="margin-bottom:10px"><b>Tüm Öğrencilere Kredi</b><small>Buraya yazdığınız kredi, kayıtlı tüm öğrencilere otomatik yazılır. Her 30 dk birebir 1, 60 dk 2 kredi düşer.</small></div>
+            <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+              <div class="field" style="flex:1;min-width:150px;margin:0"><label>Kredi</label><input class="input" type="number" min="0" max="9999" data-bulk-credit-input value="${Number(s.settings.birebirCreditDefault) || 0}" /></div>
+              <button class="btn btn-ghost btn-sm" data-bulk-credit>${icon('check')} Tümüne Uygula</button>
+            </div>
+            <div class="form-note" style="margin-top:8px">Yeni öğrenci kayıtlarında da bu değer varsayılan gelir.</div>
+          </div>
+
+          <div class="card panel">
             <div class="panel-head"><div class="panel-title">${icon('db')} Veri Yönetimi</div></div>
             <div class="setting-row">
               <div class="setting-info"><b>Yedek al</b><small>Tüm verileri JSON dosyası olarak dışa aktarır.</small></div>
@@ -2442,8 +2472,25 @@
         });
       });
 
-      const evSw = root.querySelector('[data-ev]');
-      if (evSw) evSw.addEventListener('change', () => {
+      /* Birebir kredi: ayarlarda yazılan değeri tüm öğrencilere uygula */
+      const bulkInp = root.querySelector('[data-bulk-credit-input]');
+      const bulkApply = () => {
+        if (!bulkInp) return;
+        const val = N.util.clamp(parseInt(bulkInp.value, 10) || 0, 0, 9999);
+        bulkInp.value = val;
+        const n = (store.state.students || []).length;
+        store.mutate((st) => {
+          st.settings.birebirCreditDefault = val;
+          (st.students || []).forEach((x) => { x.birebirCredit = val; });
+          store.log('Tüm öğrencilere birebir kredi yazıldı: ' + val, 'target');
+        });
+        ui.toast('Kredi güncellendi', n + ' öğrenci · ' + val + ' kredi', 'success');
+      };
+      const bulkBtn = root.querySelector('[data-bulk-credit]');
+      if (bulkBtn) bulkBtn.addEventListener('click', bulkApply);
+      if (bulkInp) bulkInp.addEventListener('change', bulkApply);
+
+      const evSw = root.querySelector('[data-ev]');      if (evSw) evSw.addEventListener('change', () => {
         const on = evSw.checked;
         store.mutate((st) => {
           const e2 = Object.assign({ after: 0, min: 20, pos: 5 }, st.settings.evening || {});

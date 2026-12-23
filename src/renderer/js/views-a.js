@@ -395,7 +395,7 @@
           </div></td>
           <td><span class="pill ${pct > 92 ? 'rose' : 'lime'}"><span class="dot"></span>${pct > 92 ? 'Yoğun' : 'Müsait'}</span></td>
           <td><div class="row-actions">
-            <button class="btn-icon" data-wa-t="${t.id}" title="WhatsApp'tan program gönder">${icon('upload')}</button>
+            <button class="btn-icon" data-wa-t="${t.id}" title="WhatsApp'tan program gönder">${icon('whatsapp')}</button>
             <button class="btn-icon" data-edit="${t.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${t.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -491,7 +491,7 @@
           <td><div style="display:flex;align-items:center;gap:10px"><div class="meter"><i style="width:${pct}%"></i></div><span class="mono" style="font-size:11px">${hours} / ${cap}</span></div></td>
           <td><span class="pill"><span class="dot"></span>${c.dailyMax} saat / gün</span></td>
           <td><div class="row-actions">
-            <button class="btn-icon" data-wa-c="${c.id}" title="Programı WhatsApp grubuna gönder">${icon('upload')}</button>
+            <button class="btn-icon" data-wa-c="${c.id}" title="Programı WhatsApp grubuna gönder">${icon('whatsapp')}</button>
             <button class="btn-icon" data-edit="${c.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${c.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -567,7 +567,7 @@
           ${s.classes.map((c) => `<option value="${c.id}" ${std && std.classId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.level)}</option>`).join('')}
         </select></div>
         <div class="field"><label>Öğrenci No</label><input class="input" type="number" name="number" min="0" max="99999" value="${std ? std.number : 100 + (s.students || []).length}" /></div>
-        <div class="field"><label>Birebir Kredi</label><input class="input" type="number" name="birebirCredit" min="0" max="9999" value="${std ? (std.birebirCredit || 0) : 0}" title="30 dk birebir = 1 kredi, 60 dk = 2 kredi" /></div>
+        <div class="field"><label>Birebir Kredi</label><input class="input" type="number" name="birebirCredit" min="0" max="9999" value="${std ? (std.birebirCredit || 0) : (s.settings.birebirCreditDefault || 0)}" title="30 dk birebir = 1 kredi, 60 dk = 2 kredi" /></div>
         <div class="field span-2"><label>Telefon (opsiyonel)</label><input class="input" name="phone" value="${esc(std ? std.phone : '')}" placeholder="0555 000 00 00" /></div>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Kaydet</button>`,
@@ -674,7 +674,7 @@
           <td>${cls ? `<span class="pill accent">${esc(cls.name)}</span>` : '<span class="pill rose"><span class="dot"></span>Sınıfsız</span>'}</td>
           <td><span class="mono">${esc(std.number)}</span></td>
           <td><div class="row-actions">
-            <button class="btn-icon" data-wa-b="${std.id}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
+            <button class="btn-icon" data-wa-b="${std.id}" title="Birebir kartını WhatsApp'tan gönder">${icon('whatsapp')}</button>
             <button class="btn-icon" data-edit="${std.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${std.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -977,34 +977,65 @@
   function oneToOneForm(id) {
     const s = store.state;
     const e = id ? (s.oneToOne || []).find((x) => x.id === id) : null;
-    if (!s.students.length) return ui.toast('Önce öğrenci ekleyin', 'Öğrenciler bölümünden öğrenci ekleyebilirsiniz.', 'warn');
-    if (!s.lessons.length) return ui.toast('Önce ders ekleyin', 'Dersler bölümünden ders ekleyebilirsiniz.', 'warn');
+    const linkedStd = e && e.studentId ? store.byId('students', e.studentId) : null;
+    const linkedLes = e && e.lessonId ? store.lesson(e.lessonId) : null;
+    const linkedCls = linkedStd && linkedStd.classId ? store.klass(linkedStd.classId) : null;
     ui.modal({
       title: e ? 'Birebir Kaydı Düzenle' : 'Yeni Birebir Kaydı',
-      sub: 'Öğrenci ↔ ders eşleşmesi',
+      sub: 'Tüm bilgiler elle girilir · kayıtta yoksa otomatik oluşturulur',
       body: `<div class="form-grid">
-        <div class="field span-2"><label>Öğrenci</label><select class="select" name="studentId">${s.students.map((x) => `<option value="${x.id}" ${e && e.studentId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Ders</label><select class="select" name="lessonId">${s.lessons.map((l) => `<option value="${l.id}" ${e && e.lessonId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Öğrenci Adı Soyadı</label><input class="input" name="studentName" list="otoStudents" value="${esc(linkedStd ? linkedStd.name : '')}" placeholder="örn. Ada Yılmaz" autocomplete="off" /></div>
+        <div class="field"><label>Sınıfı</label><input class="input" name="className" list="otoClasses" value="${esc(linkedCls ? linkedCls.name : '')}" placeholder="örn. 9-A" autocomplete="off" /></div>
+        <div class="field"><label>Ders</label><input class="input" name="lessonName" list="otoLessons" value="${esc(linkedLes ? linkedLes.name : '')}" placeholder="örn. Matematik" autocomplete="off" /></div>
         <div class="field"><label>Öğretmen</label><select class="select" name="teacherId"><option value="">— Seçilmedi —</option>${s.teachers.map((t) => `<option value="${t.id}" ${e && e.teacherId === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Haftalık Saat</label><input class="input" type="number" name="hours" min="1" max="20" value="${e ? (e.hours || 1) : 2}" /></div>
         <div class="field"><label>Not</label><input class="input" name="note" value="${esc(e ? e.note || '' : '')}" placeholder="İsteğe bağlı" /></div>
+        <div class="field span-2"><div class="form-note">Öğrenci, sınıf veya ders kayıtlı değilse kaydederken oluşturulur. Listeden seçmek için yazmaya başlayın.</div></div>
+        <datalist id="otoStudents">${s.students.map((x) => `<option value="${esc(x.name)}"></option>`).join('')}</datalist>
+        <datalist id="otoClasses">${s.classes.map((c) => `<option value="${esc(c.name)}"></option>`).join('')}</datalist>
+        <datalist id="otoLessons">${s.lessons.map((l) => `<option value="${esc(l.name)}"></option>`).join('')}</datalist>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Kaydet</button>`,
       onMount(wrap, close) {
         wrap.querySelector('[data-save]').addEventListener('click', () => {
           const get = (n) => wrap.querySelector(`[name="${n}"]`).value.trim();
-          const payload = {
-            studentId: get('studentId'),
-            lessonId: get('lessonId'),
-            teacherId: get('teacherId'),
-            hours: N.util.clamp(parseInt(get('hours'), 10) || 1, 1, 20),
-            note: get('note')
-          };
-          if (!payload.studentId || !payload.lessonId) return ui.toast('Öğrenci ve ders seçin', '', 'error');
-          if (e) store.patch('oneToOne', e.id, payload, 'Birebir kaydı güncellendi');
-          else store.add('oneToOne', Object.assign({ id: uid('oto') }, payload), 'Yeni birebir kaydı eklendi');
+          const name = get('studentName');
+          const clsName = get('className');
+          const lesName = get('lessonName');
+          if (!name) return ui.toast('Öğrenci adı gerekli', '', 'error');
+          if (!lesName) return ui.toast('Ders adı gerekli', '', 'error');
+          const teacherId = get('teacherId');
+          const hours = N.util.clamp(parseInt(get('hours'), 10) || 1, 1, 20);
+          const note = get('note');
+          store.mutate((st) => {
+            let cls = null;
+            if (clsName) {
+              cls = st.classes.find((c) => trNorm(c.name) === trNorm(clsName));
+              if (!cls) { cls = { id: uid('cls'), name: clsName, level: 'Genel', dailyMax: 8 }; st.classes.push(cls); }
+            }
+            let std = st.students.find((x) => trNorm(x.name) === trNorm(name));
+            if (!std) {
+              std = { id: uid('std'), name, classId: cls ? cls.id : '', number: 100 + st.students.length, phone: '' };
+              st.students.push(std);
+            } else if (cls) {
+              std.classId = cls.id;
+            }
+            let les = st.lessons.find((l) => trNorm(l.name) === trNorm(lesName));
+            if (!les) {
+              les = { id: uid('les'), name: lesName, short: lesName.slice(0, 3).toLocaleUpperCase('tr-TR'), weeklyHours: 2, type: 'normal', color: '' };
+              st.lessons.push(les);
+            }
+            const payload = { studentId: std.id, lessonId: les.id, teacherId, hours, note };
+            if (e) {
+              const target = st.oneToOne.find((x) => x.id === e.id);
+              if (target) Object.assign(target, payload);
+            } else {
+              st.oneToOne.push(Object.assign({ id: uid('oto') }, payload));
+            }
+            store.log(e ? 'Birebir kaydı güncellendi: ' + name : 'Yeni birebir kaydı eklendi: ' + name, 'link');
+          });
           close();
-          ui.toast(e ? 'Birebir kaydı güncellendi' : 'Birebir kaydı eklendi', '', 'success');
+          ui.toast(e ? 'Birebir kaydı güncellendi' : 'Birebir kaydı eklendi', name, 'success');
         });
       }
     });
@@ -1168,7 +1199,7 @@
         </div>` : ''}
         <div class="bb-actions">
           <button class="btn-icon" data-oto-pdf data-name="${esc(std ? std.name : p.name)}" data-lesson="${esc(les ? les.name : p.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
-          <button class="btn-icon" data-oto-wa data-name="${esc(std ? std.name : p.name)}" data-lesson="${esc(les ? les.name : p.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
+          <button class="btn-icon" data-oto-wa data-name="${esc(std ? std.name : p.name)}" data-lesson="${esc(les ? les.name : p.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('whatsapp')}</button>
         </div>
       </div>`;
     }).join('');
@@ -1199,7 +1230,7 @@
           <td><span class="pill accent">${esc(les ? les.name : 'Ders silinmiş')}</span></td>
           <td><span class="pill"><span class="dot"></span>${e.hours || 1} saat</span></td>
           <td><div class="row-actions">
-            <button class="btn-icon" data-wa-e="${e.id}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
+            <button class="btn-icon" data-wa-e="${e.id}" title="Birebir kartını WhatsApp'tan gönder">${icon('whatsapp')}</button>
             <button class="btn-icon" data-edit="${e.id}" title="Düzenle">${icon('pencil')}</button>
             <button class="btn-icon danger" data-del="${e.id}" title="Sil">${icon('trash')}</button>
           </div></td>
@@ -1235,7 +1266,7 @@
                   <td>${st.notes.length ? esc(st.notes.join(' · ')) : '<span class="faint">—</span>'}</td>
                   <td><div class="row-actions" style="justify-content:flex-end;display:flex;gap:4px">
                     <button class="btn-icon" data-oto-pdf data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
-                    <button class="btn-icon" data-oto-wa data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
+                    <button class="btn-icon" data-oto-wa data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('whatsapp')}</button>
                   </div></td>
                 </tr>`).join('')}</tbody>
               </table></div>
