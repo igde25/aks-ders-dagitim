@@ -333,7 +333,7 @@
         <div class="field span-2"><label>Ad Soyad</label><input class="input" name="name" value="${esc(t ? t.name : '')}" placeholder="örn. Elif Sude Yılmaz" /></div>
         <div class="field"><label>Kısa Ad</label><input class="input" name="short" value="${esc(t ? t.short || '' : '')}" placeholder="örn. E.S.Y." /></div>
         <div class="field"><label>Branş</label><input class="input" name="branch" value="${esc(t ? t.branch : '')}" placeholder="Matematik" /></div>
-        <div class="field"><label>Telefon</label><input class="input" name="phone" value="${esc(t ? t.phone : '')}" placeholder="0555 000 00 00" /></div>
+        <div class="field"><label>Telefon</label><input class="input" name="phone" data-phone-input value="${esc(t ? t.phone : '')}" placeholder="0555 000 00 00" /></div>
         <div class="field"><label>Haftalık En Fazla Saat</label><input class="input" type="number" name="maxHours" min="1" max="60" value="${t ? t.maxHours : 24}" /></div>
         <div class="field"><label>Günlük En Fazla Saat</label><input class="input" type="number" name="dailyMax" min="1" max="14" value="${t && t.dailyMax ? t.dailyMax : s.settings.hoursPerDay}" /></div>
         <div class="field span-2"><div class="form-note">Haftalık sınır aşıldığında atama ekranında uyarı görünür; günlük sınır otomatik dağıtımda kesin kural olarak uygulanır.</div></div>
@@ -367,7 +367,7 @@
             name,
             short: get('short'),
             branch: get('branch') || 'Genel',
-            phone: get('phone'),
+            phone: N.util.fmtPhone(get('phone')),
             maxHours: N.util.clamp(parseInt(get('maxHours'), 10) || 24, 1, 60),
             dailyMax: N.util.clamp(parseInt(get('dailyMax'), 10) || s.settings.hoursPerDay, 1, 14),
             unavailable: [...blocked].sort()
@@ -571,7 +571,7 @@
         </select></div>
         <div class="field"><label>Öğrenci No</label><input class="input" type="number" name="number" min="0" max="99999" value="${std ? std.number : 100 + (s.students || []).length}" /></div>
         <div class="field"><label>Birebir Kredi</label><input class="input" type="number" name="birebirCredit" min="0" max="9999" value="${std ? (std.birebirCredit || 0) : (s.settings.birebirCreditDefault || 0)}" title="30 dk birebir = 1 kredi, 60 dk = 2 kredi" /></div>
-        <div class="field span-2"><label>Telefon (opsiyonel)</label><input class="input" name="phone" value="${esc(std ? std.phone : '')}" placeholder="0555 000 00 00" /></div>
+        <div class="field span-2"><label>Telefon (opsiyonel)</label><input class="input" name="phone" data-phone-input value="${esc(std ? std.phone : '')}" placeholder="0555 000 00 00" /></div>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Kaydet</button>`,
       onMount(wrap, close) {
@@ -584,7 +584,7 @@
             classId: wrap.querySelector('[name="classId"]').value,
             number: parseInt(get('number'), 10) || 0,
             birebirCredit: parseInt(get('birebirCredit'), 10) || 0,
-            phone: get('phone')
+            phone: N.util.fmtPhone(get('phone'))
           };
           if (std) store.patch('students', std.id, payload, `Öğrenci güncellendi: ${name}`);
           else store.add('students', Object.assign({ id: uid('std') }, payload), `Yeni öğrenci eklendi: ${name}`);

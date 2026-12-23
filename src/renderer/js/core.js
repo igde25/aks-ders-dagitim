@@ -70,6 +70,16 @@
       const d = Math.floor(h / 24);
       return d + ' gün önce';
     },
+    /* Telefon: her yerde 0544 000 00 00 biçimi */
+    fmtPhone(v) {
+      let d = String(v == null ? '' : v).replace(/\D/g, '');
+      if (!d) return '';
+      if (d.startsWith('0090')) d = d.slice(4);
+      else if (d.startsWith('90') && d.length >= 12) d = d.slice(2);
+      if (d.length === 10 && d.startsWith('5')) d = '0' + d;
+      if (d.length === 11 && d.startsWith('0')) return d.slice(0, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7, 9) + ' ' + d.slice(9, 11);
+      return d;
+    },
     debounce(fn, wait) {
       let t = null;
       return function (...args) {
@@ -284,6 +294,8 @@
         guidance: { enabled: false, name: 'Rehberlik', day: 4, hour: 7 },
         logo: '',
         logoShape: 'circle',
+        principalName: '',
+        principalPhone: '',
         accent: 'aurora',
         theme: 'light'
       },

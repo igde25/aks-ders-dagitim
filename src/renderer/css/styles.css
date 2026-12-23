@@ -1666,7 +1666,10 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
   border-color: color-mix(in srgb, var(--lc, var(--accent)) 26%, #d6d2c6);
   border-left: 3px solid var(--lc, var(--accent));
   vertical-align: top;
+  text-align: center;
 }
+.sched-entry { text-align: center; }
+.cell-room { display: block; font-size: 8px; color: #6b6b6b; line-height: 1.25; }
 .sched-entry + .sched-entry {
   border-top: 1px dashed color-mix(in srgb, var(--lc, var(--accent)) 40%, #ddd);
   margin-top: 4px; padding-top: 4px;
@@ -1679,7 +1682,11 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
 /* ---------- Çarşaf · siyah-beyaz, düzgün çerçeveler ---------- */
 .sheet-table { border: 2px solid #1c1c22; }
 .sheet-table th { border: 1px solid #1c1c22; }
-.sheet-table td.sh-cell { border: 1px solid #b8b2a0; }
+.sheet-table td.sh-cell { border: 1px solid #b8b2a0; text-align: center; }
+.sh-entry { display: flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1.15; }
+.sh-entry .cell-room { font-size: 6.5px; color: #666; }
+.sheet-table td.sh-cell .cell-lesson { border-top: 1px solid rgba(0, 0, 0, 0.09); padding-top: 1px; margin-top: 1px; width: 100%; }
+.sh-entry + .sh-entry { border-top: 1px dashed #ddd; margin-top: 2px; padding-top: 2px; }
 .sheet-table td.sh-hour-col { border: 1px solid #1c1c22; }
 .sheet-table td.sh-day-col { border: 2px solid #1c1c22; }
 
@@ -1694,6 +1701,7 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
 }
 .paper th.th-day small.th-date { color: rgba(255, 255, 255, 0.75); }
 .paper-stamp { display: block; margin-top: 3px; font-size: 7.5px; color: #a9a49a; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.paper-brand { align-self: flex-end; font-size: 8px; color: #b3aea3; letter-spacing: 0.08em; text-transform: uppercase; }
 
 /* Program altı: öğretmen ders tablosu */
 .t-hours { margin-top: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
@@ -1709,19 +1717,22 @@ body[data-theme="light"] .missing-item { background: rgba(24, 29, 58, 0.02); }
   letter-spacing: 0.1em;
 }
 .sheet-table th.sh-hour-col {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 62%, #3c424f), color-mix(in srgb, var(--accent-2) 42%, #2b303a));
+  background: linear-gradient(180deg, #565d6d, #3c424f);
   border-color: #2d313b;
   color: #fff;
   text-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
 }
 .sheet-table th.sh-teacher-col { color: #fff; }
-.sheet-table th.sh-teacher-col small { color: rgba(255, 255, 255, 0.62); }
+.sheet-table th.sh-teacher-col b { font-size: 8.5px; }
+.sheet-table th.sh-teacher-col small { color: rgba(255, 255, 255, 0.72); font-size: 7.5px; }
 .sheet-table th.sh-day-col,
 .sheet-table td.sh-day-col {
   background: linear-gradient(180deg, #565d6d, #3c424f);
   border-color: #2d313b;
   color: #fff;
 }
+.sheet-table td.sh-hour-col { background: #ecebe6; color: #333; font-weight: 700; }
+.sheet-table td.sh-hour-col small { font-size: 8px; font-weight: 700; color: #555; }
 .paper-foot {
   margin-top: 26px;
   padding-top: 10px;
@@ -2626,6 +2637,22 @@ button.missing-item:hover { border-color: var(--line-strong); }
 .wa-sec { margin-bottom: 14px; }
 .wa-sec-title { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
 .wa-sec-title svg { width: 12px; height: 12px; }
+
+/* WhatsApp paneli · daha şık, açılır-kapanır bölümler */
+.wa-panel .wa-sec {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--panel-2);
+}
+.wa-panel .wa-sec-title { cursor: pointer; user-select: none; margin-bottom: 8px; }
+.wa-panel .wa-sec-title::after { content: "▾"; margin-left: auto; font-size: 10px; color: var(--faint); transition: transform 0.15s; }
+.wa-panel .wa-sec.collapsed > :not(.wa-sec-title) { display: none; }
+.wa-panel .wa-sec.collapsed .wa-sec-title { margin-bottom: 0; }
+.wa-panel .wa-sec.collapsed .wa-sec-title::after { transform: rotate(-90deg); }
+.wa-panel .wa-row { background: rgba(127, 127, 127, 0.03); transition: background 0.15s, border-color 0.15s; }
+.wa-panel .wa-row:hover { background: rgba(127, 127, 127, 0.08); border-color: var(--line-strong); }
 
 /* WhatsApp Lite (QR otomatik gönderim) */
 .wa-lite { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; background: var(--panel); }

@@ -230,11 +230,11 @@
       roomId,
       weeklyHours: 1
     };
-    const tempState = Object.assign({}, store.state, { assignments: store.state.assignments.concat([temp]) });
+    const tempState = Object.assign({}, weekState(), { assignments: store.state.assignments.concat([temp]) });
     const reasons = N.plan.validate(tempState, temp.id, day, hour);
     if (reasons.length) return { ok: false, reason: reasons[0] };
 
-    store.mutate((st) => {
+    mutatePlacements((st) => {
       let les = st.lessons.find((l) => lower(l.name) === lower(lessonText));
       if (!les) {
         les = {
@@ -368,10 +368,10 @@
 
   function tryPlaceAssignment(a, day, hour, cell) {
     if (!a) return;
-    const done = store.state.placements.filter((p) => p.assignmentId === a.id).length;
+    const done = activePlacements().filter((p) => p.assignmentId === a.id).length;
     if (done >= (Number(a.weeklyHours) || 0)) return ui.toast('Bu dersin saati doldu', '', 'warn');
     const minutes = planUI.birebirMinutes || null;
-    const reasons = N.plan.validate(store.state, a.id, day, hour, [], minutes);
+    const reasons = N.plan.validate(weekState(), a.id, day, hour, [], minutes);
     if (reasons.length) {
       if (cell) {
         cell.classList.add('shake');
@@ -379,7 +379,7 @@
       }
       return ui.toast('Yerleştirilemedi', reasons[0], 'error');
     }
-    store.mutate((s) => {
+    mutatePlacements((s) => {
       s.placements.push(Object.assign({ id: uid('plc'), assignmentId: a.id, day, hour }, minutes ? { minutes } : {}));
       store.log(`${lessonName(a.lessonId)} yerleştirildi`, 'calendar');
     });
@@ -431,32 +431,50 @@
      ===================================================== */
   const planUI = { mode: 'class', selected: { class: null, teacher: null, room: null }, teacherPick: null, classPick: null, armed: null, availEdit: false, collapsed: { pool: false, missing: true }, sideHidden: false, viewWeek: null, birebirMinutes: null };
 
-  /* Program altı: öğretmen · ders · sınıf · saat tablosu (Ayarlar > Görünüm'den açılır) */
-  function teacherHoursTable() {
+  /* --- Hafta düzenleme: bu hafta dışındaki bir haftada işlemler o haftanın dizisine yazılır --- */
+  function isOtherWeek() { return !!planUI.viewWeek && planUI.viewWeek !== N.util.weekKey(new Date()); }
+  function activePlacements() {
+    if (!isOtherWeek()) return store.state.placements;
+    const h = (store.state.weekHistory || []).find((x) => x.weekStart === planUI.viewWeek);
+    return h ? h.placements : store.state.placements;
+  }
+  function mutatePlacements(fn) {
+    if (!isOtherWeek()) return store.mutate(fn);
+    store.mutate((st) => {
+      const h = (st.weekHistory || []).find((x) => x.weekStart === planUI.viewWeek);
+      if (!h) return fn(st);
+      const live = st.placements;
+      st.placements = h.placements;
+      try { fn(st); } finally { h.placements = st.placements; st.placements = live; }
+    });
+  }
+  function weekState() { return isOtherWeek() ? Object.assign({}, store.state, { placements: activePlacements() }) : store.state; }
+
+  /* PDF: öğretmen · ders · sınıf · saat tablosu (Ayarlar > Görünüm'den açılır) */
+  function paperTeacherHours() {
     const s = store.state;
     if (!s.settings.teacherHoursTable) return '';
     const teachers = s.teachers || [];
-    const rows = [];
-    teachers.forEach((t) => {
+    if (!teachers.length) return '';
+    const rows = teachers.map((t) => {
       const asg = s.assignments.filter((a) => a.teacherId === t.id);
-      if (!asg.length) {
-        rows.push(`<tr><td><b>${esc(N.util.tname(t))}</b></td><td colspan="3" class="faint">ders ataması yok</td></tr>`);
-        return;
-      }
-      asg.forEach((a) => rows.push(`<tr>
-        <td><b>${esc(N.util.tname(t))}</b></td>
-        <td>${esc(lessonName(a.lessonId))}</td>
-        <td>${esc(classNames(a.classIds))}</td>
-        <td class="mono" style="text-align:center">${Number(a.weeklyHours) || 0}</td>
-      </tr>`));
+      const byLesson = new Map();
+      asg.forEach((a) => {
+        const nm = lessonName(a.lessonId);
+        byLesson.set(nm, (byLesson.get(nm) || 0) + (Number(a.weeklyHours) || 0));
+      });
+      const total = [...byLesson.values()].reduce((m, x) => m + x, 0);
+      const lessons = [...byLesson.entries()].map(([nm, h]) => `${nm} ${h}`).join(' · ') || 'ders yok';
+      return `<tr><td><b>${esc(N.util.tname(t))}</b></td><td>${esc(lessons)}</td><td style="text-align:center"><b>${total}</b></td></tr>`;
     });
-    return `<details class="acc t-hours">
-      <summary>${icon('users')} Öğretmen Ders Tablosu <span class="pill">${teachers.length}</span></summary>
-      <div class="acc-body"><div class="table-wrap"><table class="data-table mini th-table">
-        <thead><tr><th>Öğretmen</th><th>Ders</th><th>Sınıf</th><th style="text-align:center">Saat</th></tr></thead>
-        <tbody>${rows.join('') || '<tr><td colspan="4" class="faint">Kayıt yok</td></tr>'}</tbody>
-      </table></div></div>
-    </details>`;
+    const total = teachers.reduce((m, t) => m + s.assignments.filter((a) => a.teacherId === t.id).reduce((x, a) => x + (Number(a.weeklyHours) || 0), 0), 0);
+    return `<div style="margin-top:24px">
+      <div class="paper-title"><h2>Öğretmen Ders Tablosu</h2><span>${teachers.length} öğretmen · ${total} saat</span></div>
+      <table>
+        <thead><tr><th>Öğretmen</th><th>Dersler</th><th style="width:64px;text-align:center">Saat</th></tr></thead>
+        <tbody>${rows.join('')}</tbody>
+      </table>
+    </div>`;
   }
 
   const normTr = (v) => String(v == null ? '' : v).trim().toLowerCase()
@@ -821,11 +839,11 @@
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('users')} Öğretmen Programları</div>
-          ${s.teachers.map((t) => `<div class="wa-row"><b>${esc(t.name)}</b><small>${esc(t.branch || '')}</small><input class="input wa-phone" data-phone-key="teacher:${t.id}" value="${esc(t.phone || '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="teacher" data-id="${t.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="teacher" data-id="${t.id}">${icon('whatsapp')} Gönder</button></div>`).join('')}
+          ${s.teachers.map((t) => `<div class="wa-row"><b>${esc(t.name)}</b><small>${esc(t.branch || '')}</small><input class="input wa-phone" data-phone-input data-phone-key="teacher:${t.id}" value="${esc(t.phone || '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="teacher" data-id="${t.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="teacher" data-id="${t.id}">${icon('whatsapp')} Gönder</button></div>`).join('')}
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('cap')} Sınıf Programları</div>
-          ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${esc(c.level || '')}</small><input class="input wa-phone" data-phone-key="class:${c.id}" value="" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="class" data-id="${c.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="class" data-id="${c.id}">${icon('whatsapp')} Gönder</button></div>`).join('')}
+          ${s.classes.map((c) => `<div class="wa-row"><b>${esc(c.name)}</b><small>${esc(c.level || '')}</small><input class="input wa-phone" data-phone-input data-phone-key="class:${c.id}" value="" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-pdf="class" data-id="${c.id}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-send="class" data-id="${c.id}">${icon('whatsapp')} Gönder</button></div>`).join('')}
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('users')} Sınıf → WhatsApp Grupları</div>
@@ -843,12 +861,17 @@
           ${otoGroups.length ? otoGroups.slice(0, 8).map((lg) => lg.students.slice(0, 5).map((st) => {
             const std = (s.students || []).find((x) => normTr(x.name) === normTr(st.name));
             const key = `oto:${st.name}|${lg.lesson}`;
-            return `<div class="wa-row"><b>${esc(st.name)}</b><small>${esc(lg.lesson)} · ${st.minutes} dk</small><input class="input wa-phone" data-phone-key="${esc(key)}" value="${esc(std ? std.phone || '' : '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-oto data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-oto-send data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('whatsapp')} Gönder</button></div>`;
+            return `<div class="wa-row"><b>${esc(st.name)}</b><small>${esc(lg.lesson)} · ${st.minutes} dk</small><input class="input wa-phone" data-phone-input data-phone-key="${esc(key)}" value="${esc(std ? std.phone || '' : '')}" placeholder="90555…" /><button class="btn btn-ghost btn-sm" data-wa-oto data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('download')} PDF</button><button class="btn btn-ghost btn-sm" data-wa-oto-send data-name="${esc(st.name)}" data-lesson="${esc(lg.lesson)}">${icon('whatsapp')} Gönder</button></div>`;
           }).join('')).join('') : '<div class="panel-sub">Birebir verisi yok. Tanımlar → Birebir Listesi\'nden Google Sheet çekin.</div>'}
         </div>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Kapat</button>`,
       async onMount(wrap) {
+        /* Bölümler açılır-kapanır */
+        wrap.querySelectorAll('.wa-sec-title').forEach((t) => t.addEventListener('click', () => {
+          const sec = t.closest('.wa-sec');
+          if (sec) sec.classList.toggle('collapsed');
+        }));
         /* ---- WhatsApp Lite (QR oturumu · arka planda otomatik gönderim) ---- */
         const liteStatus = wrap.querySelector('.wa-lite-status');
         const liteQr = wrap.querySelector('.wa-lite-qr');
@@ -1031,6 +1054,7 @@
     });
   }
   N.wa = { open: openWhatsAppPanel, sendTo: sendPdfTo, paper: paperSchedule, groupSend: sendClassToGroup, entitySend: sendPlanEntity };
+  N.weekEdit = { current: () => planUI.viewWeek, placements: activePlacements, mutate: mutatePlacements };
 
   /* PDF hazır olunca dosya yolunu panoya kopyala */
   async function pdfDone(res, label) {
@@ -1093,16 +1117,18 @@
       const currentWeekKey = N.util.weekKey(new Date());
       const history = (s.weekHistory || []).slice().sort((a, b) => a.weekStart.localeCompare(b.weekStart));
       const viewingWeek = planUI.viewWeek || currentWeekKey;
-      const isPast = viewingWeek !== currentWeekKey;
+      const isPast = viewingWeek < currentWeekKey;
       const isFuture = viewingWeek > currentWeekKey;
-      const snap = isPast ? history.find((h) => h.weekStart === viewingWeek) : null;
+      const isOther = viewingWeek !== currentWeekKey;
+      const snap = isOther ? history.find((h) => h.weekStart === viewingWeek) : null;
       /* Kayıtlı hafta yoksa bu haftanın programı birebir kopya olarak gösterilir */
-      const isCopy = isPast && !snap;
+      const isCopy = isOther && !snap;
       const srcPlacements = snap ? (snap.placements || []) : s.placements;
+      const wkPlc = srcPlacements;
       const weekMonday = new Date(viewingWeek + 'T00:00:00');
       const prevWeek = N.util.weekKey(N.util.addDays(weekMonday, -7));
       const nextWeek = N.util.weekKey(N.util.addDays(weekMonday, 7));
-      const conflicts = isPast ? new Set() : N.plan.conflicts(s);
+      const conflicts = isPast ? new Set() : N.plan.conflicts(isOther ? Object.assign({}, s, { placements: srcPlacements }) : s);
 
       const placements = entity ? placementsFor(planUI.mode, entity.id, srcPlacements) : [];
       const sched = N.schedule.day(s.settings);
@@ -1119,7 +1145,7 @@
       if (planUI.mode === 'teacher') planUI.classPick = pickedClassId;
       const teacherCardsHtml = (activeId) => `<div class="lux-tcards">${s.teachers.map((t) => {
         const rem = s.assignments.filter((a) => a.teacherId === t.id)
-          .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length), 0);
+          .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === a.id).length), 0);
         return `<button type="button" class="lux-tcard ${t.id === activeId ? 'active' : ''}" data-pick-teacher="${t.id}" title="${esc(t.name)}${t.branch ? ' · ' + esc(t.branch) : ''}">
           ${ui.avatar(t.name, N.gradFor(t.name))}
           <span class="lux-tcard-body"><b>${esc(N.util.tname(t))}</b><small>${esc(t.branch || 'Öğretmen')}</small></span>
@@ -1130,7 +1156,7 @@
       const classCardsHtml = (activeId) => `<div class="lux-tcards">${s.classes.map((c) => {
         const n = (s.students || []).filter((x) => x.classId === c.id).length;
         const rem = s.assignments.filter((a) => a.classIds.includes(c.id))
-          .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length), 0);
+          .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === a.id).length), 0);
         return `<button type="button" class="lux-tcard ${c.id === activeId ? 'active' : ''}" data-pick-class="${c.id}" title="${esc(c.name)}${c.level ? ' · ' + esc(c.level) : ''}">
           ${ui.avatar(c.name, N.gradFor(c.name))}
           <span class="lux-tcard-body"><b>${esc(c.name)}</b><small>${n} öğrenci</small></span>
@@ -1143,7 +1169,7 @@
         const pool0 = s.assignments.filter((a) => planUI.mode === 'class'
           ? a.teacherId === pickedTeacherId && a.classIds.includes(entity.id)
           : a.teacherId === entity.id && (!pickedClassId || a.classIds.includes(pickedClassId)));
-        const avail0 = pool0.filter((a) => Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length) > 0);
+        const avail0 = pool0.filter((a) => Math.max(0, (Number(a.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === a.id).length) > 0);
         if (!avail0.some((a) => a.id === planUI.armed)) { planUI.armed = avail0[0] ? avail0[0].id : null; planUI.birebirMinutes = null; }
       }
 
@@ -1211,7 +1237,7 @@
             return a && a.classIds.some((cid) => armedAsg.classIds.includes(cid));
           }) : [];
           const conflictHere = !isFilled && !isBlocked && !isGuidance && (clashTeacher.length > 0 || clashClass.length > 0);
-          const armedRem = armedAsg ? (Number(armedAsg.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === armedAsg.id).length : 0;
+          const armedRem = armedAsg ? (Number(armedAsg.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === armedAsg.id).length : 0;
           const ready = !!armedAsg && armedRem > 0 && !isFilled && !isBlocked && !isGuidance && !conflictHere;
           const stateCls = isFilled ? ' tt-filled' : conflictHere ? ' tt-foreign' : ready ? ' tt-ready' : (!isBlocked && !isGuidance) ? ' tt-empty' : '';
           const clashNote = conflictHere
@@ -1240,7 +1266,7 @@
           : a.teacherId === entity.id && (!pickedClassId || a.classIds.includes(pickedClassId)));
         const withRem = pool.map((a) => ({
           a,
-          rem: Math.max(0, (Number(a.weeklyHours) || 0) - s.placements.filter((p) => p.assignmentId === a.id).length)
+          rem: Math.max(0, (Number(a.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === a.id).length)
         })).sort((x, y) => y.rem - x.rem);
 
         /* --- Sol seçime göre ters panel: sınıf → öğretmen, öğretmen → sınıf --- */
@@ -1286,6 +1312,7 @@
           <div class="lux-classes">${chipHtml}</div>
           <div class="lux-list">${items || '<div class="panel-sub">Bu seçim için ders yok.</div>'}</div>
           <div class="plan-hint" style="margin-top:12px">Dersi <b>seçin</b>, programda boş hücreye <b>tıklayın</b> — yazılsın. Tekrar tıklayınca <b>kaldırılsın</b>.</div>
+          ${isFuture ? `<div class="plan-hint" style="margin-top:6px">${icon('calendar')} Gelecek hafta düzenleniyor · değişiklikler ${N.util.fmtDate(weekMonday)} haftasına kaydedilir.</div>` : ''}
         </div>`;
       }
 
@@ -1307,7 +1334,7 @@
         const rows = s.assignments
           .filter((a) => a.teacherId === pickedTeacherId)
           .map((a) => {
-            const done = s.placements.filter((p) => p.assignmentId === a.id).length;
+            const done = wkPlc.filter((p) => p.assignmentId === a.id).length;
             const rem = (Number(a.weeklyHours) || 0) - done;
             return rem > 0 ? { a, rem } : null;
           }).filter(Boolean)
@@ -1397,7 +1424,7 @@
               </select>
               <div class="week-nav">
                 <button class="btn-icon" data-week="${prevWeek}" title="Önceki hafta">‹</button>
-                <span class="week-label"><b>${N.util.fmtDate(weekMonday)}</b><small>${!isPast ? 'bu hafta' : isFuture ? 'gelecek hafta' : isCopy ? 'kopya hafta' : 'geçmiş hafta'}</small></span>
+                <span class="week-label"><b>${N.util.fmtDate(weekMonday)}</b><small>${!isOther ? 'bu hafta' : isFuture ? 'gelecek hafta' : isCopy ? 'kopya hafta' : 'geçmiş hafta'}</small></span>
                 <button class="btn-icon" data-week="${nextWeek}" title="Sonraki hafta">›</button>
               </div>
               ${planUI.mode === 'teacher' ? `<button class="btn btn-ghost btn-sm ${planUI.availEdit ? 'btn-lock-active' : ''}" data-avail-edit>${icon('lock')} ${planUI.availEdit ? 'İşaretleme açık' : 'Müsaitlik işaretle'}</button>` : ''}
@@ -1406,7 +1433,6 @@
               <button class="btn btn-ghost btn-sm" data-print>${icon('eye')} Ön İzleme</button>
             </div>
             ${grid}
-            ${teacherHoursTable()}
           </div>
           <div class="plan-under ${planUI.sideHidden ? 'side-hidden' : ''}">
             ${planUI.sideHidden
@@ -1450,9 +1476,9 @@
 
       root.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', (e) => {
         e.stopPropagation();
-        const p = store.state.placements.find((x) => x.id === b.dataset.remove);
+        const p = activePlacements().find((x) => x.id === b.dataset.remove);
         if (!p) return;
-        store.mutate((s) => {
+        mutatePlacements((s) => {
           s.placements = s.placements.filter((x) => x.id !== p.id);
           store.log('Yerleşim kaldırıldı', 'trash');
         });
@@ -1461,7 +1487,7 @@
       root.querySelectorAll('[data-lock]').forEach((b) => b.addEventListener('click', (e) => {
         e.stopPropagation();
         const id = b.dataset.lock;
-        store.mutate((s) => {
+        mutatePlacements((s) => {
           const target = s.placements.find((x) => x.id === id);
           if (!target) return;
           target.locked = !target.locked;
@@ -1522,15 +1548,15 @@
           } else if (payload.kind === 'assignment') {
             tryPlaceAssignment(store.assignment(payload.id), day, hour, cell);
           } else if (payload.kind === 'placement') {
-            const p = store.state.placements.find((x) => x.id === payload.id);
+            const p = activePlacements().find((x) => x.id === payload.id);
             if (!p || (p.day === day && p.hour === hour)) return;
-            const reasons = N.plan.validate(store.state, p.assignmentId, day, hour, [p.id]);
+            const reasons = N.plan.validate(weekState(), p.assignmentId, day, hour, [p.id]);
             if (reasons.length) {
               cell.classList.add('shake');
               setTimeout(() => cell.classList.remove('shake'), 450);
               return ui.toast('Taşınamadı', reasons[0], 'error');
             }
-            store.mutate((s) => {
+            mutatePlacements((s) => {
               const target = s.placements.find((x) => x.id === p.id);
               if (target) { target.day = day; target.hour = hour; }
               store.log('Ders taşındı', 'calendar');
@@ -1644,11 +1670,23 @@
           b.classList.remove('sending');
         }
       }));
-      // Hafta gezinme
+      // Hafta gezinme: hedef haftanın kaydı yoksa mevcut hafta tüm verilerle kopyalanır
       root.querySelectorAll('[data-week]').forEach((b) => b.addEventListener('click', () => {
         if (b.disabled) return;
         const k = b.dataset.week;
-        planUI.viewWeek = k && k !== N.util.weekKey(new Date()) ? k : null;
+        const cur = N.util.weekKey(new Date());
+        if (k && k !== cur) {
+          store.mutate((st) => {
+            st.weekHistory = st.weekHistory || [];
+            if (!st.weekHistory.some((h) => h.weekStart === k)) {
+              st.weekHistory.push({ weekStart: k, placements: JSON.parse(JSON.stringify(st.placements || [])), savedAt: Date.now(), copied: true });
+              st.weekHistory.sort((a, b2) => a.weekStart.localeCompare(b2.weekStart));
+              store.log('Hafta kopyalandı: ' + k, 'calendar');
+            }
+          }, { silent: true });
+          ui.toast('Hafta kopyalandı', `${N.util.fmtDate(new Date(k + 'T00:00:00'))} · tüm dersler`, 'success', 4000);
+        }
+        planUI.viewWeek = k && k !== cur ? k : null;
         N.app.renderCurrent();
       }));
       // Sağ paneli gizle / aç
@@ -1979,8 +2017,11 @@
             const a = store.assignment(p.assignmentId);
             const cls = (a.classIds || []).map((cid) => (store.klass(cid) || {}).name).filter(Boolean).join(',');
             const rm = a.roomId ? store.room(a.roomId) : null;
-            const sub = [cls, rm ? rm.name : ''].filter(Boolean).join(' / ');
-            return `<b class="cell-strong">${esc(sub)}</b><small class="cell-lesson">${esc(lessonShort(a.lessonId))}</small>`;
+            return `<div class="sh-entry">
+              <b class="cell-strong">${esc(cls)}</b>
+              ${rm ? `<span class="cell-room">${esc(rm.name)}</span>` : ''}
+              <small class="cell-lesson">${esc(lessonShort(a.lessonId))}</small>
+            </div>`;
           }).join('');
           return `<td class="sh-cell filled">${inner}</td>`;
         }).join('');
@@ -1989,11 +2030,6 @@
     });
 
     return `<div class="paper sheet-paper" data-rows="${days.length * hours}" data-teachers="${teachers.length}">
-      <div class="paper-head">
-        <div class="school">${esc(s.settings.school)}</div>
-        <h1>Çarşaf Ders Programı</h1>
-        <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${teachers.length} öğretmen · ${days.length} gün × ${hours} saat</div>
-      </div>
       <table class="sheet-table">
         <thead>${head}</thead>
         <tbody>${rows.join('')}</tbody>
@@ -2034,12 +2070,15 @@
         const content = ps.map((p) => {
           const a = store.assignment(p.assignmentId);
           const rm = type !== 'room' && a.roomId ? store.room(a.roomId) : null;
-          const top = classNames(a.classIds) + (rm ? ' / ' + rm.name : '');
-          const tea = type === 'class' ? teacherName(a.teacherId) : '';
+          const cls = classNames(a.classIds);
+          const les = lessonName(a.lessonId);
+          const tea = N.util.tname(store.teacher(a.teacherId));
+          /* Her raporda: üstte sınıf, ortada derslik, altta ders adı */
+          const lines = type === 'room' ? [cls, tea, les] : [cls, rm ? rm.name : '', les];
           return `<div class="sched-entry" style="--lc:${lessonColor(a.lessonId)}">
-            <b class="cell-strong">${esc(top)}</b>
-            <small class="cell-lesson">${esc(lessonName(a.lessonId))}</small>
-            ${tea ? `<i class="cell-tea">${esc(tea)}</i>` : ''}
+            <b class="cell-strong">${esc(lines[0])}</b>
+            ${lines[1] ? `<span class="cell-room">${esc(lines[1])}</span>` : ''}
+            <small class="cell-lesson">${esc(lines[2] || '')}</small>
           </div>`;
         }).join('');
         return `<td class="filled sched-cell" style="--lc:${lessonColor(first.lessonId)}">${content}</td>`;
@@ -2053,12 +2092,13 @@
         <h1>Haftalık Ders Programı</h1>
         <div class="meta">${esc(s.settings.year)} Eğitim Öğretim Yılı · ${esc(N.util.todayLabel())}</div>
       </div>
-      <div class="paper-title"><h2>${title}${entity ? ' · ' + esc(entity.name) : ''}</h2><span>AKS v1.0 · Ultra Edition</span></div>
+      <div class="paper-title"><h2>${title}${entity ? ' · ' + esc(entity.name) : ''}</h2></div>
       <table>
         <thead><tr><th style="width:34px">Saat</th>${days.map((d, di) => `<th class="th-day" style="--dh:${DAY_HUES[di % 7]}">${esc(d)}<small class="th-date">${N.util.fmtDate(N.util.addDays(weekMonday, di))}</small></th>`).join('')}</tr></thead>
         <tbody>${rows.join('')}</tbody>
       </table>
-      <div class="paper-foot"><span>${esc(s.settings.school)} · Haftalık Ders Dağıtım Çizelgesi<small class="paper-stamp">${paperStamp()}</small></span></div>
+      ${paperTeacherHours()}
+      <div class="paper-foot"><span>${esc(s.settings.school)} · Haftalık Ders Dağıtım Çizelgesi<small class="paper-stamp">${paperStamp()}</small></span><span class="paper-brand">AKS v1.0 · Ultra Edition</span></div>
     </div>`;
   }
 
@@ -2243,6 +2283,8 @@
     sendUI.oto.forEach((k) => { if (!pKeys.has(k)) sendUI.oto.delete(k); });
     const count = sendUI.teachers.size + sendUI.oto.size;
     const total = teachers.length + pairs.length;
+    const pn = s.settings.principalName || '';
+    const pp = s.settings.principalPhone || '';
     const tile = (on, attrs, who, title, sub, warn) => `<button type="button" class="send-tile ${on ? 'active' : ''}" ${attrs}>
       <span class="send-check">${icon('check')}</span>
       ${ui.avatar(who, N.gradFor(who))}
@@ -2277,6 +2319,20 @@
           const std = N.util.matchName(p.name, s.students);
           return tile(sendUI.oto.has(k), `data-send-o="${esc(k)}"`, p.name, p.name, p.lesson, !std || !std.phone);
         }).join('') || '<div class="panel-sub">Birebir kaydı yok.</div>'}</div>
+      </div>
+      <div class="send-group">
+        <div class="send-group-head">
+          <span class="send-group-title">${icon('shield')} Yönetim</span>
+          <span class="send-group-tools"><span class="send-mini" style="cursor:default">${teachers.length} öğretmen programı</span></span>
+        </div>
+        <div class="send-tiles">
+          <button type="button" class="send-tile send-principal" data-send-principal>
+            <span class="send-check send-check-static">${icon('check')}</span>
+            ${ui.avatar(pn || 'Müdür', N.gradFor(pn || 'Müdür'))}
+            <span class="send-tile-body"><b>Müdür${pn ? ' · ' + esc(pn) : ''}</b><small>${pp ? esc(pp) : 'telefon Ayarlar’da girilmedi'}</small></span>
+            <span class="send-tile-state">${icon('whatsapp')}</span>
+          </button>
+        </div>
       </div>
     </div>`;
   }
@@ -2404,8 +2460,27 @@
         if (b.dataset.sendNone === 'teachers') sendUI.teachers.clear(); else sendUI.oto.clear();
         N.app.renderCurrent();
       }));
-      const sendMany = root.querySelector('[data-send-many]');
-      if (sendMany) sendMany.addEventListener('click', async () => {
+      /* Müdür: tüm öğretmen programlarını tek tıkla gönder */
+      const principalBtn = root.querySelector('[data-send-principal]');
+      if (principalBtn) principalBtn.addEventListener('click', async () => {
+        const st = store.state;
+        const phone = st.settings.principalPhone || '';
+        if (!phone) return ui.toast('Müdür telefonu yok', 'Ayarlar → Kurum Bilgileri bölümünden ekleyin', 'warn');
+        if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
+        const teachers = st.teachers || [];
+        if (!teachers.length) return ui.toast('Öğretmen yok', '', 'warn');
+        const ok = await ui.confirm({ title: 'Müdüre gönderilsin mi?', html: `<b>${teachers.length}</b> öğretmenin ders programı tek PDF olarak <b>${esc(st.settings.principalName || 'Müdür')}</b> (${esc(phone)}) numarasına gönderilecek.` });
+        if (!ok) return;
+        principalBtn.disabled = true;
+        try {
+          const html = teachers.map((t) => paperSchedule('teacher', t)).join('');
+          await sendPdfTo(phone, html, 'tum-ogretmen-programlari.pdf', 'Tüm öğretmen ders programları');
+        } finally {
+          principalBtn.disabled = false;
+        }
+      });
+
+      const sendMany = root.querySelector('[data-send-many]');      if (sendMany) sendMany.addEventListener('click', async () => {
         if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
         const jobs = [];
         (store.state.teachers || []).forEach((t) => { if (sendUI.teachers.has(t.id)) jobs.push({ kind: 'teacher', t }); });
@@ -2463,6 +2538,7 @@
     { id: 'sapphire', name: 'Safir', c: 'linear-gradient(135deg,#60a5fa,#22d3ee,#818cf8)' }
   ];
   const settingsUI = { tab: 'genel' };
+  const monthUI = { from: '', to: '' };
   const SETTING_TABS = [
     { id: 'genel', name: 'Genel', ic: 'cap' },
     { id: 'zaman', name: 'Zaman', ic: 'clock' },
@@ -2532,6 +2608,52 @@
         if (dur <= 0) return '';
         return `<div class="tl-gap"><span class="tl-gap-dot"></span><div class="tl-gap-card thin"><span>${dur} dk mola</span></div></div>`;
       }).join('');
+      /* Öğretmen aylık ders toplamı · 2 tarih arası ay bazında */
+      const monthNames = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+      const pad2 = (n) => String(n).padStart(2, '0');
+      if (!monthUI.from || !monthUI.to) {
+        const t0 = new Date();
+        monthUI.from = `${t0.getFullYear()}-${pad2(t0.getMonth() + 1)}-01`;
+        const t1 = new Date(t0.getFullYear(), t0.getMonth() + 2, 0);
+        monthUI.to = `${t1.getFullYear()}-${pad2(t1.getMonth() + 1)}-${pad2(t1.getDate())}`;
+      }
+      const rangeFrom = new Date(monthUI.from + 'T00:00:00');
+      const rangeTo = new Date(monthUI.to + 'T00:00:00');
+      const monthCols = [];
+      if (!isNaN(rangeFrom) && !isNaN(rangeTo) && rangeTo >= rangeFrom) {
+        for (let d = new Date(rangeFrom.getFullYear(), rangeFrom.getMonth(), 1); d <= rangeTo; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+          const mStart = new Date(d.getFullYear(), d.getMonth(), 1);
+          const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+          const a = mStart < rangeFrom ? rangeFrom : mStart;
+          const z = mEnd > rangeTo ? rangeTo : mEnd;
+          const days = Math.max(0, Math.round((z - a) / 86400000) + 1);
+          if (days > 0) monthCols.push({ label: monthNames[d.getMonth()].slice(0, 3) + ' ' + String(d.getFullYear()).slice(2), days });
+        }
+      }
+      const monthRows = (s.teachers || []).map((t) => {
+        const weekly = s.assignments.filter((a) => a.teacherId === t.id).reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+        const vals = monthCols.map((c) => Math.round((weekly * c.days) / 7));
+        return { t, weekly, vals, total: vals.reduce((m, x) => m + x, 0) };
+      }).sort((a, b) => b.total - a.total);
+      const monthTotals = monthCols.map((c, i) => monthRows.reduce((m, x) => m + x.vals[i], 0));
+      const grandWeekly = monthRows.reduce((m, x) => m + x.weekly, 0);
+      const grandTotal = monthTotals.reduce((m, x) => m + x, 0);
+      const monthlyCard = `<div class="card panel" data-stab="veri">
+        <div class="panel-head"><div class="panel-title">${icon('chart')} Öğretmen Aylık Ders Toplamı</div><span class="pill accent">${monthCols.length} ay</span></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+          <input class="input" type="date" data-month-from value="${monthUI.from}" style="height:34px;width:auto" />
+          <span class="faint">–</span>
+          <input class="input" type="date" data-month-to value="${monthUI.to}" style="height:34px;width:auto" />
+        </div>
+        <div class="table-wrap"><table class="data-table mini">
+          <thead><tr><th>Öğretmen</th><th style="text-align:center">Haftalık</th>${monthCols.map((c) => `<th style="text-align:center">${c.label}<br><small style="font-weight:400;opacity:.7">${c.days} gün</small></th>`).join('')}<th style="text-align:center">Toplam</th></tr></thead>
+          <tbody>${monthRows.map((x) => `<tr><td>${esc(N.util.tname(x.t))}</td><td class="mono" style="text-align:center">${x.weekly}</td>${x.vals.map((v) => `<td class="mono" style="text-align:center"><b>${v}</b></td>`).join('')}<td class="mono" style="text-align:center">${x.total}</td></tr>`).join('') || '<tr><td colspan="3" class="faint">Öğretmen yok</td></tr>'}
+            <tr><td><b>Toplam</b></td><td class="mono" style="text-align:center"><b>${grandWeekly}</b></td>${monthTotals.map((v) => `<td class="mono" style="text-align:center"><b>${v}</b></td>`).join('')}<td class="mono" style="text-align:center"><b>${grandTotal}</b></td></tr>
+          </tbody>
+        </table></div>
+        <div class="form-note" style="margin-top:8px">Her ay için: haftalık ders saati × o ayın aralıktaki gün sayısı / 7.</div>
+      </div>`;
+
       return `<section class="view" data-view="settings">
         ${head('Ayarlar', 'Kurum bilgileri, zaman yapısı, görünüm ve veri yönetimi', '', 'Sistem')}
         <div class="settings-tabs">${SETTING_TABS.map((t) => `<button class="settings-tab ${settingsUI.tab === t.id ? 'active' : ''}" data-stab-btn="${t.id}">${icon(t.ic)} ${t.name}</button>`).join('')}</div>
@@ -2539,7 +2661,9 @@
           <div class="card panel" data-stab="genel">
             <div class="panel-head"><div class="panel-title">${icon('cap')} Kurum Bilgileri</div></div>
             <div class="field" style="margin-bottom:14px"><label>Kurum Adı</label><input class="input" data-setting="school" value="${esc(s.settings.school)}" /></div>
-            <div class="field"><label>Eğitim Öğretim Yılı</label><input class="input" data-setting="year" value="${esc(s.settings.year)}" /></div>
+            <div class="field" style="margin-bottom:14px"><label>Eğitim Öğretim Yılı</label><input class="input" data-setting="year" value="${esc(s.settings.year)}" /></div>
+            <div class="field" style="margin-bottom:14px"><label>Müdür Adı</label><input class="input" data-setting="principalName" value="${esc(s.settings.principalName || '')}" placeholder="örn. Ahmet Yılmaz" /></div>
+            <div class="field"><label>Müdür Telefonu</label><input class="input" data-setting="principalPhone" data-phone-input value="${esc(s.settings.principalPhone || '')}" placeholder="0555 000 00 00" /></div>
           </div>
 
           <div class="card panel panel-zaman" data-stab="zaman">
@@ -2720,6 +2844,8 @@
             </div>
           </div>
 
+          ${monthlyCard}
+
           <div class="card panel danger-zone span-2" data-stab="veri">
             <div class="panel-head"><div class="panel-title">${icon('alert')} Tehlikeli Bölge</div></div>
             <div class="setting-row" style="padding-top:0">
@@ -2731,7 +2857,7 @@
           <div class="card panel span-2" data-stab="genel">
             <div class="about-card">
               <div class="about-mark">${s.settings.logo ? `<img src="${s.settings.logo}" alt="Logo" />` : icon('logo')}</div>
-              <div><h4>AKS</h4><p>Haftalık ders dağıtım stüdyosu · v1.0.0 · Electron üzerinde yerel çalışır.</p></div>
+              <div><h4>AKS MENTÖRLÜK</h4><p>Haftalık ders dağıtım stüdyosu · v1.0.0 · Electron üzerinde yerel çalışır.</p></div>
               <div class="spacer"></div>
               <span class="pill accent"><span class="dot"></span>Ultra Edition</span>
             </div>
@@ -2760,6 +2886,9 @@
             inp.value = val;
           } else if (key === 'dayStart') {
             val = /^\d{1,2}:\d{2}$/.test(inp.value.trim()) ? inp.value.trim() : '08:30';
+            inp.value = val;
+          } else if (key === 'principalPhone') {
+            val = N.util.fmtPhone(inp.value);
             inp.value = val;
           } else {
             val = inp.value.trim() || (key === 'school' ? 'Kurumum' : '');
@@ -2873,6 +3002,12 @@
         ui.toast('Öğretmenler güncellendi', `${n} öğretmen · haftalık sınır ${mx}`, 'success');
       });
       if (bulkInp) bulkInp.addEventListener('change', bulkApply);
+
+      /* Aylık ders toplamı: tarih aralığı */
+      const mFrom = root.querySelector('[data-month-from]');
+      if (mFrom) mFrom.addEventListener('change', () => { monthUI.from = mFrom.value; N.app.renderCurrent(); });
+      const mTo = root.querySelector('[data-month-to]');
+      if (mTo) mTo.addEventListener('change', () => { monthUI.to = mTo.value; N.app.renderCurrent(); });
 
       const evSw = root.querySelector('[data-ev]');      if (evSw) evSw.addEventListener('change', () => {
         const on = evSw.checked;

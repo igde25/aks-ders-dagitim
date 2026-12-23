@@ -209,6 +209,11 @@
   }
 
   function runAutoPlan(opts) {
+    const wk = N.weekEdit ? N.weekEdit.current() : null;
+    const hist = wk ? (store.state.weekHistory || []).find((h) => h.weekStart === wk) : null;
+    const live = store.state.placements;
+    if (hist) store.state.placements = hist.placements;
+    const finish = () => { if (hist) store.state.placements = live; };
     const before = store.state.placements.length;
     const beforeList = JSON.parse(JSON.stringify(store.state.placements));
     const hadConflicts = N.plan.conflicts(store.state).size > 0;
@@ -217,15 +222,22 @@
       const res = N.plan.auto(store.state, opts);
       if (!hadConflicts && res.placements.length <= before) {
         hideLoader();
+        finish();
         N.plan.lastDiff = null;
         ui.toast('Mevcut plan korundu', `Yeni dağıtım ${res.placements.length} saat üretti; mevcut program (${before} saat) daha dolu.`, 'info', 5200);
         return;
       }
       N.plan.lastDiff = N.plan.diff(store.state, beforeList, res.placements);
-      store.mutate((st) => {
-        st.placements = res.placements;
-        store.log(`Otomatik plan çalıştı · ${res.placements.length} yerleşim`, 'wand');
-      });
+      if (hist) {
+        hist.placements = res.placements;
+        finish();
+        store.mutate(() => { store.log(`Otomatik plan çalıştı · ${res.placements.length} yerleşim`, 'wand'); });
+      } else {
+        store.mutate((st) => {
+          st.placements = res.placements;
+          store.log(`Otomatik plan çalıştı · ${res.placements.length} yerleşim`, 'wand');
+        });
+      }
       hideLoader();
       const missing = res.unscheduled.reduce((m, u) => m + u.remaining, 0);
       if (res.complete) {
@@ -253,21 +265,29 @@
     openPlanOptions();
   }
 
-  async function clearPlan() {
-    if (!store.state.placements.length) return ui.toast('Temizlenecek yerleşim yok', '', 'info');
+  async function clearWeekPlan() {
+    const wp = N.weekEdit ? N.weekEdit.placements() : store.state.placements;
+    if (!wp.length) return ui.toast('Temizlenecek yerleşim yok', '', 'info');
     const ok = await ui.confirm({
       title: 'Program temizlensin mi?',
-      html: `<b>${store.state.placements.length} ders saati</b> yerleşimi silinecek. Tanımlar ve atamalar korunur.`,
+      html: `<b>${wp.length} ders saati</b> yerleşimi silinecek. Tanımlar ve atamalar korunur.`,
       confirmText: 'Temizle'
     });
     if (!ok) return;
     N.plan.lastDiff = null;
-    store.mutate((s) => { s.placements = []; store.log('Ders programı temizlendi', 'trash'); });
+    const fn = (s) => { s.placements = []; store.log('Ders programı temizlendi', 'trash'); };
+    if (N.weekEdit) N.weekEdit.mutate(fn); else store.mutate(fn);
     ui.toast('Program temizlendi', '', 'success');
   }
+  const clearPlan = clearWeekPlan;
 
   /* ---------------- Olaylar ---------------- */
   function bindChrome() {
+    /* Telefon alanları odaktan çıkınca 0544 000 00 00 biçimine getirilir */
+    document.addEventListener('blur', (e) => {
+      const el = e.target;
+      if (el && el.matches && el.matches('[data-phone-input]')) el.value = N.util.fmtPhone(el.value);
+    }, true);
     document.addEventListener('click', (e) => {
       const nav = e.target.closest('[data-nav]');
       if (nav) { e.preventDefault(); go(nav.dataset.nav); return; }
