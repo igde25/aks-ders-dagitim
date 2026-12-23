@@ -2383,6 +2383,33 @@
           </div>
 
           <div class="card panel">
+            <div class="panel-head"><div class="panel-title">${icon('layers')} Toplu Değişiklikler</div></div>
+            <div class="setting-info" style="margin-bottom:12px"><b>Tek tuşla toplu güncelleme</b><small>Seçtiğiniz değer ilgili tüm kayıtlara uygulanır.</small></div>
+            <div class="bulk-list">
+              <div class="bulk-row">
+                <span class="bulk-name">${icon('user')} Öğrenciler</span>
+                <select class="select" data-bulk-students>${(s.classes || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('') || '<option value="">Sınıf yok</option>'}</select>
+                <button class="btn btn-ghost btn-sm" data-bulk-students-apply>Sınıf Ata</button>
+              </div>
+              <div class="bulk-row">
+                <span class="bulk-name">${icon('door')} Derslikler</span>
+                <input class="input" type="number" min="0" max="999" data-bulk-room-cap value="${Number((s.rooms[0] || {}).capacity) || 24}" />
+                <button class="btn btn-ghost btn-sm" data-bulk-room-apply>Kapasite Uygula</button>
+              </div>
+              <div class="bulk-row">
+                <span class="bulk-name">${icon('cap')} Sınıflar</span>
+                <input class="input" type="number" min="0" max="20" data-bulk-class-max value="${Number((s.classes[0] || {}).dailyMax) || 8}" />
+                <button class="btn btn-ghost btn-sm" data-bulk-class-apply>Günlük Sınır Uygula</button>
+              </div>
+              <div class="bulk-row">
+                <span class="bulk-name">${icon('users')} Öğretmenler</span>
+                <input class="input" type="number" min="0" max="60" data-bulk-teacher-max value="${Number((s.teachers[0] || {}).maxHours) || 30}" />
+                <button class="btn btn-ghost btn-sm" data-bulk-teacher-apply>Haftalık Sınır Uygula</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card panel">
             <div class="panel-head"><div class="panel-title">${icon('target')} Birebir Kredi</div></div>
             <div class="setting-info" style="margin-bottom:10px"><b>Tüm Öğrencilere Kredi</b><small>Buraya yazdığınız kredi, kayıtlı tüm öğrencilere otomatik yazılır. Her 30 dk birebir 1, 60 dk 2 kredi düşer.</small></div>
             <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
@@ -2488,6 +2515,59 @@
       };
       const bulkBtn = root.querySelector('[data-bulk-credit]');
       if (bulkBtn) bulkBtn.addEventListener('click', bulkApply);
+      if (bulkInp) bulkInp.addEventListener('change', bulkApply);
+
+      /* Toplu değişiklikler: öğrenci · derslik · sınıf · öğretmen */
+      const bulkStudents = root.querySelector('[data-bulk-students]');
+      const bsBtn = root.querySelector('[data-bulk-students-apply]');
+      if (bsBtn) bsBtn.addEventListener('click', () => {
+        const cid = bulkStudents ? bulkStudents.value : '';
+        if (!cid) return ui.toast('Sınıf seçin', '', 'warn');
+        const cls = store.klass(cid);
+        const n = (store.state.students || []).length;
+        if (!n) return ui.toast('Öğrenci yok', '', 'warn');
+        store.mutate((st) => {
+          (st.students || []).forEach((x) => { x.classId = cid; });
+          store.log(`Toplu değişiklik: ${n} öğrenci → ${cls ? cls.name : ''}`, 'users');
+        });
+        ui.toast('Öğrenciler güncellendi', `${n} öğrenci → ${cls ? cls.name : ''}`, 'success');
+      });
+      const bulkRoom = root.querySelector('[data-bulk-room-cap]');
+      const brBtn = root.querySelector('[data-bulk-room-apply]');
+      if (brBtn) brBtn.addEventListener('click', () => {
+        const cap = N.util.clamp(parseInt(bulkRoom.value, 10) || 0, 0, 999);
+        const n = (store.state.rooms || []).length;
+        if (!n) return ui.toast('Derslik yok', '', 'warn');
+        store.mutate((st) => {
+          (st.rooms || []).forEach((x) => { x.capacity = cap; });
+          store.log(`Toplu değişiklik: ${n} derslik kapasitesi → ${cap}`, 'door');
+        });
+        ui.toast('Derslikler güncellendi', `${n} derslik · kapasite ${cap}`, 'success');
+      });
+      const bulkClass = root.querySelector('[data-bulk-class-max]');
+      const bcBtn = root.querySelector('[data-bulk-class-apply]');
+      if (bcBtn) bcBtn.addEventListener('click', () => {
+        const mx = N.util.clamp(parseInt(bulkClass.value, 10) || 0, 0, 20);
+        const n = (store.state.classes || []).length;
+        if (!n) return ui.toast('Sınıf yok', '', 'warn');
+        store.mutate((st) => {
+          (st.classes || []).forEach((x) => { x.dailyMax = mx; });
+          store.log(`Toplu değişiklik: ${n} sınıf günlük sınırı → ${mx}`, 'cap');
+        });
+        ui.toast('Sınıflar güncellendi', `${n} sınıf · günlük sınır ${mx}`, 'success');
+      });
+      const bulkTeacher = root.querySelector('[data-bulk-teacher-max]');
+      const btBtn = root.querySelector('[data-bulk-teacher-apply]');
+      if (btBtn) btBtn.addEventListener('click', () => {
+        const mx = N.util.clamp(parseInt(bulkTeacher.value, 10) || 0, 0, 60);
+        const n = (store.state.teachers || []).length;
+        if (!n) return ui.toast('Öğretmen yok', '', 'warn');
+        store.mutate((st) => {
+          (st.teachers || []).forEach((x) => { x.maxHours = mx; });
+          store.log(`Toplu değişiklik: ${n} öğretmen haftalık sınırı → ${mx}`, 'users');
+        });
+        ui.toast('Öğretmenler güncellendi', `${n} öğretmen · haftalık sınır ${mx}`, 'success');
+      });
       if (bulkInp) bulkInp.addEventListener('change', bulkApply);
 
       const evSw = root.querySelector('[data-ev]');      if (evSw) evSw.addEventListener('change', () => {
