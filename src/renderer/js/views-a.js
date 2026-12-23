@@ -567,6 +567,7 @@
           ${s.classes.map((c) => `<option value="${c.id}" ${std && std.classId === c.id ? 'selected' : ''}>${esc(c.name)} · ${esc(c.level)}</option>`).join('')}
         </select></div>
         <div class="field"><label>Öğrenci No</label><input class="input" type="number" name="number" min="0" max="99999" value="${std ? std.number : 100 + (s.students || []).length}" /></div>
+        <div class="field"><label>Birebir Kredi</label><input class="input" type="number" name="birebirCredit" min="0" max="9999" value="${std ? (std.birebirCredit || 0) : 0}" title="30 dk birebir = 1 kredi, 60 dk = 2 kredi" /></div>
         <div class="field span-2"><label>Telefon (opsiyonel)</label><input class="input" name="phone" value="${esc(std ? std.phone : '')}" placeholder="0555 000 00 00" /></div>
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Kaydet</button>`,
@@ -579,6 +580,7 @@
             name,
             classId: wrap.querySelector('[name="classId"]').value,
             number: parseInt(get('number'), 10) || 0,
+            birebirCredit: parseInt(get('birebirCredit'), 10) || 0,
             phone: get('phone')
           };
           if (std) store.patch('students', std.id, payload, `Öğrenci güncellendi: ${name}`);
@@ -667,7 +669,7 @@
         const cls = std.classId ? store.klass(std.classId) : null;
         return `<tr data-filter="${esc((std.name + ' ' + (cls ? cls.name : '') + ' ' + std.number).toLowerCase())}">
           <td><div class="cell-main">${ui.avatar(std.name, gradFor(std.name))}
-            <div><div class="cell-title">${esc(std.name)}</div><div class="cell-sub">No: ${esc(std.number)}${std.phone ? ' · ' + esc(std.phone) : ''}</div></div>
+            <div><div class="cell-title">${esc(std.name)}</div><div class="cell-sub">No: ${esc(std.number)}${std.phone ? ' · ' + esc(std.phone) : ''}${std.birebirCredit ? ` · <b style="color:var(--accent)">${esc(std.birebirCredit)} kredi</b>` : ''}</div></div>
           </div></td>
           <td>${cls ? `<span class="pill accent">${esc(cls.name)}</span>` : '<span class="pill rose"><span class="dot"></span>Sınıfsız</span>'}</td>
           <td><span class="mono">${esc(std.number)}</span></td>
@@ -1008,6 +1010,27 @@
     });
   }
 
+  /* ---- Birebir kredi: öğrenciye tanımlı kredi, harcanan (30 dk = 1 kredi) ve kalan ---- */
+  function birebirCreditOf(std) {
+    const s = store.state;
+    const total = Number(std.birebirCredit) || 0;
+    const byLesson = new Map();
+    ((s.otoSheet && s.otoSheet.lessonGroups) || []).forEach((g) => {
+      const st = (g.students || []).find((x) => trNorm(x.name) === trNorm(std.name));
+      if (st) byLesson.set(trNorm(g.lesson), Number(st.minutes) || 0);
+    });
+    (s.oneToOne || []).forEach((e) => {
+      if (e.studentId !== std.id) return;
+      const les = store.lesson(e.lessonId);
+      if (!les) return;
+      const k = trNorm(les.name);
+      if (!byLesson.has(k)) byLesson.set(k, (Number(e.hours) || 1) * 60);
+    });
+    let used = 0;
+    byLesson.forEach((m) => { used += Math.ceil(m / 30); });
+    return { total, used, remaining: total - used, minutes: Array.from(byLesson.values()).reduce((a, b) => a + b, 0) };
+  }
+
   /* Birebir ders kartı: öğrenci, ders, öğretmen, ders saati, süre, derslik */
   function buildOtoCards(rawName, rawLesson) {
     const s = store.state;
@@ -1020,6 +1043,7 @@
     const plc = asg ? s.placements.filter((p) => p.assignmentId === asg.id) : [];
     const teacher = asg && asg.teacherId ? store.teacher(asg.teacherId) : null;
     const room = asg && asg.roomId ? store.room(asg.roomId) : null;
+    const cred = std ? birebirCreditOf(std) : null;
     const cards = (plc.length ? plc : [null]).map((p) => {
       const slot = p ? flow.find((f) => f.kind === 'lesson' && f.hour === p.hour) : null;
       return `<div class="oto-card">
@@ -1032,6 +1056,7 @@
           <div><span>Saat Aralığı</span><b>${slot ? `${N.schedule.fmt(slot.start)}–${N.schedule.fmt(slot.end)}` : '—'}</b></div>
           <div><span>Ders Süresi</span><b>${p && p.minutes ? `${p.minutes} dk` : slot ? `${slot.end - slot.start} dk` : '—'}</b></div>
           <div><span>Derslik</span><b>${esc(room ? room.name : '—')}</b></div>
+          <div><span>Birebir Kredi</span><b>${cred ? `${cred.total} toplam · ${cred.used} kullanılan · ${cred.remaining} kalan` : '—'}</b></div>
         </div>
       </div>`;
     }).join('');
@@ -1066,7 +1091,98 @@
     if (!parts.length) return null;
     return `<div class="paper oto-paper">${parts.join('')}</div>`;
   }
-  N.oto = { cards: buildOtoCards, cardsForStudent: buildOtoCardsForStudent };
+  N.oto = { cards: buildOtoCards, cardsForStudent: buildOtoCardsForStudent, credit: birebirCreditOf, pairs: birebirPairs };
+
+  /* ---- Birebir kartları: programdan otomatik bilgi çeker ---- */
+  function birebirPairs() {
+    const s = store.state;
+    const out = [];
+    const seen = new Set();
+    const push = (name, lesson, extra) => {
+      const k = trNorm(name) + '|' + trNorm(lesson);
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(Object.assign({ name, lesson }, extra || {}));
+    };
+    ((s.otoSheet && s.otoSheet.lessonGroups) || []).forEach((g) => {
+      (g.students || []).forEach((st) => push(st.name, g.lesson, {
+        minutes: Number(st.minutes) || 0, no: st.no, className: st.className, notes: st.notes || []
+      }));
+    });
+    (s.oneToOne || []).forEach((e) => {
+      const std = store.byId('students', e.studentId);
+      const les = store.lesson(e.lessonId);
+      if (!std || !les) return;
+      push(std.name, les.name, {
+        hours: e.hours || 1, note: e.note || '', teacherId: e.teacherId || '', oneToOneId: e.id
+      });
+    });
+    return out;
+  }
+
+  function birebirCardsHtml() {
+    const s = store.state;
+    const pairs = birebirPairs();
+    if (!pairs.length) return '';
+    const flow = N.schedule.day(s.settings).flow;
+    const weekMonday = N.util.weekStart(new Date());
+    const days = s.settings.days || [];
+    const cards = pairs.map((p) => {
+      const nm = trNorm(p.name);
+      const std = (s.students || []).find((x) => trNorm(x.name) === nm)
+        || (s.students || []).find((x) => trNorm(x.name).startsWith(nm) || nm.startsWith(trNorm(x.name)));
+      const ln = trNorm(p.lesson);
+      const les = s.lessons.find((l) => trNorm(l.name) === ln)
+        || s.lessons.find((l) => trNorm(l.name).startsWith(ln) || ln.startsWith(trNorm(l.name)));
+      const asg = std && les ? s.assignments.find((a) => a.lessonId === les.id && a.classIds.includes(std.classId)) : null;
+      const teacher = (asg && asg.teacherId ? store.teacher(asg.teacherId) : null)
+        || (p.teacherId ? store.teacher(p.teacherId) : null);
+      const all = asg ? s.placements.filter((x) => x.assignmentId === asg.id) : [];
+      const birebir = all.filter((x) => x.minutes);
+      const plc = birebir.length ? birebir : all;
+      const cred = std ? birebirCreditOf(std) : null;
+      const color = les ? (les.color || 'var(--accent)') : 'var(--accent)';
+      const cls = std && std.classId ? store.klass(std.classId) : null;
+      const shown = plc.slice(0, 4);
+      const when = plc.length ? shown.map((x) => {
+        const slot = flow.find((f) => f.kind === 'lesson' && f.hour === x.hour);
+        const d = N.util.addDays(weekMonday, x.day);
+        const mins = x.minutes || (slot ? slot.end - slot.start : 0);
+        return `<div class="bb-when">
+          <b>${N.util.fmtDate(d)}</b>
+          <span>${esc(days[x.day] || '')}</span>
+          <span>${slot ? `${N.schedule.fmt(slot.start)}–${N.schedule.fmt(slot.end)}` : `${x.hour + 1}. saat`}</span>
+          <em>${mins} dk</em>
+        </div>`;
+      }).join('') + (plc.length > shown.length ? `<div class="bb-when more">+${plc.length - shown.length} ders saati daha</div>` : '')
+        : `<div class="bb-when none">Henüz programa yerleştirilmedi</div>`;
+      return `<div class="bb-card" style="--lc:${color}" data-filter="${esc(((std ? std.name : p.name) + ' ' + (les ? les.name : p.lesson) + ' ' + (teacher ? teacher.name : '')).toLowerCase())}">
+        <div class="bb-name">${esc(std ? std.name : p.name)}${cls ? `<span class="bb-cls">${esc(cls.name)}</span>` : ''}</div>
+        <div class="bb-teacher">${teacher ? esc(teacher.name) : 'Öğretmen atanmadı'}</div>
+        <div class="bb-lesson"><span class="pill accent">${esc(les ? les.name : p.lesson)}</span>${p.minutes ? `<span class="pill">${p.minutes} dk</span>` : (p.hours ? `<span class="pill">${p.hours} saat</span>` : '')}</div>
+        <div class="bb-when-list">${when}</div>
+        ${cred ? `<div class="bb-credit">
+          <span>Toplam <b>${cred.total}</b></span>
+          <span>Kullanılan <b>${cred.used}</b></span>
+          <span class="bb-left">Kalan <b>${cred.remaining}</b></span>
+        </div>` : ''}
+        <div class="bb-actions">
+          <button class="btn-icon" data-oto-pdf data-name="${esc(std ? std.name : p.name)}" data-lesson="${esc(les ? les.name : p.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
+          <button class="btn-icon" data-oto-wa data-name="${esc(std ? std.name : p.name)}" data-lesson="${esc(les ? les.name : p.lesson)}" title="Birebir kartını WhatsApp'tan gönder">${icon('upload')}</button>
+        </div>
+      </div>`;
+    }).join('');
+    return `<div class="card" style="margin-top:16px">
+      <div class="panel-head">
+        <div class="panel-title">${icon('sparkles')} Birebir Kartları</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="pill accent">${pairs.length} kart</span>
+          <span class="faint" style="font-size:10px">programdan otomatik</span>
+        </div>
+      </div>
+      <div class="bb-grid">${cards}</div>
+    </div>`;
+  }
 
   N.views.oneToOne = {
     render() {
@@ -1137,6 +1253,7 @@
             <tbody>${rows}</tbody>
           </table></div>` : ui.empty({ ic: 'user', title: 'Birebir listesi boş', text: 'Birebir ders alan öğrencileri dersleriyle eşleştirin; bu kayıtlar program ekranındaki panelde de görünür.', action: `<button class="btn btn-primary" data-new>${icon('plus')} İlk Kaydı Ekle</button>` })}
         </div>
+        ${birebirCardsHtml()}
         ${sheetCard}
       </section>`;
     },

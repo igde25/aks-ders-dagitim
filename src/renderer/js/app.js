@@ -113,7 +113,6 @@
   function go(id) {
     if (id === 'whatsapp') {
       if (N.wa) N.wa.open();
-      else if (window.noctis && window.noctis.toggleWhatsApp) window.noctis.toggleWhatsApp(true);
       return;
     }
     if (!N.views[id]) id = 'dashboard';
@@ -292,10 +291,7 @@
         if (win.dataset.win === 'close') window.noctis.close();
       }
       const wa = e.target.closest('[data-wa]');
-      if (wa) {
-        if (N.wa) N.wa.open();
-        else if (window.noctis && window.noctis.toggleWhatsApp) window.noctis.toggleWhatsApp(true);
-      }
+      if (wa && N.wa) N.wa.open();
     });
   }
 
@@ -315,16 +311,6 @@
     bindChrome();
     renderAll();
     store.onChange(() => renderCurrent());
-    if (window.noctis && window.noctis.onWaLogin) {
-      window.noctis.onWaLogin(() => {
-        store.mutate((st) => { st.settings.waOpen = false; }, { silent: true });
-        document.querySelectorAll('[data-wa-toggle]').forEach((b) => {
-          b.dataset.open = '0';
-          b.innerHTML = `${icon('table')} WhatsApp Web'i Aç`;
-        });
-        ui.toast('WhatsApp bağlandı', 'QR okundu, panel gizlendi', 'success');
-      });
-    }
     /* WhatsApp Lite (Baileys) durum güncellemeleri */
     if (window.noctis && window.noctis.onWaLite) {
       window.noctis.onWaLite((d) => {

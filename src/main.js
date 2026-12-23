@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, WebContentsView } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -8,60 +8,6 @@ const isShot = process.argv.includes('--shot');
 const isTest = isSmoke || isShot;
 if (isTest) app.setPath('userData', path.join(os.tmpdir(), 'noctis-test-profile'));
 let win = null;
-let waView = null;
-let waWatch = null;
-
-function ensureWaView() {
-  if (waView || !win) return waView;
-  waView = new WebContentsView({ webPreferences: { partition: 'persist:whatsapp', contextIsolation: true, sandbox: true } });
-  waView.setBackgroundColor('#111b21');
-  waView.webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
-  waView.webContents.on('did-fail-load', (_ev, code, desc) => {
-    if (code === -3) return; // iptal
-    const msg = encodeURIComponent(`<html><body style="background:#111b21;color:#e9edef;font-family:Segoe UI;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>WhatsApp Web açılamadı</h2><p>${desc || ''} (${code})</p><p>İnternet bağlantınızı kontrol edin.</p></div></body></html>`);
-    waView.webContents.loadURL('data:text/html;charset=utf-8,' + msg);
-  });
-  waView.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  win.contentView.addChildView(waView);
-  watchWaLogin();
-  return waView;
-}
-
-function closeWaView() {
-  if (waWatch) { clearInterval(waWatch); waWatch = null; }
-  if (!waView || !win) return;
-  win.contentView.removeChildView(waView);
-  waView.webContents.close();
-  waView = null;
-}
-
-/* QR okunup giriş yapılınca WhatsApp panelini otomatik gizle */
-function watchWaLogin() {
-  if (waWatch) clearInterval(waWatch);
-  let sawQr = false;
-  waWatch = setInterval(async () => {
-    if (!waView) { clearInterval(waWatch); waWatch = null; return; }
-    try {
-      const st = await waView.webContents.executeJavaScript(`({ qr: !!(document.querySelector('[data-ref]') || document.querySelector('canvas')), logged: !!(document.querySelector('#pane-side') || document.querySelector('[data-testid="chat-list"]')) })`);
-      if (st.qr) sawQr = true;
-      if (sawQr && st.logged) {
-        closeWaView();
-        if (win && !win.isDestroyed()) win.webContents.send('wa:loggedin');
-      }
-    } catch { /* sayfa yükleniyor */ }
-  }, 2500);
-}
-
-function layoutWa() {
-  if (!waView || !win) return;
-  const [w, h] = win.getContentSize();
-  const width = Math.min(460, Math.max(320, Math.round(w * 0.38)));
-  const height = Math.min(700, Math.round(h * 0.8));
-  waView.setBounds({ x: 0, y: Math.max(0, h - height - 8), width, height });
-}
 
 /* ---- WhatsApp Lite (Baileys): QR ile bağlan, arka planda kal, PDF'i numaraya gönder ---- */
 let waLite = null;
@@ -208,7 +154,6 @@ function createWindow() {
 
   Menu.setApplicationMenu(null);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.on('resize', layoutWa);
 
   win.once('ready-to-show', () => {
     if (!isTest) win.show();
@@ -632,124 +577,6 @@ if (!gotLock) {
       else win.maximize();
     });
     ipcMain.on('win:close', () => win && win.close());
-
-    /* ---- WhatsApp Web paneli (sol alt) ---- */
-    ipcMain.handle('wa:toggle', (_e, open) => {
-      if (open) {
-        const fresh = !waView;
-        ensureWaView();
-        if (fresh && waView) waView.webContents.loadURL('https://web.whatsapp.com/');
-      } else if (waView) {
-        closeWaView();
-      }
-      layoutWa();
-      return !!waView;
-    });
-
-    /* Sohbeti numarayla aç (QR oturumu içinde) */
-    ipcMain.handle('wa:chat', async (_e, phone) => {
-      const num = String(phone || '').replace(/[^0-9]/g, '');
-      if (!num) return false;
-      ensureWaView();
-      if (!waView) return false;
-      layoutWa();
-      await waView.webContents.loadURL('https://web.whatsapp.com/send?phone=' + num);
-      return true;
-    });
-
-    /* QR oturumu üzerinden belge göndermeyi dene (deneysel) */
-    ipcMain.handle('wa:sendViaWeb', async (_e, opts) => {
-      const o = opts || {};
-      const num = String(o.phone || '').replace(/[^0-9]/g, '');
-      if (!num) return { ok: false, error: 'Telefon numarası yok.' };
-      if (!o.file || !fs.existsSync(o.file)) return { ok: false, error: 'PDF dosyası bulunamadı.' };
-      ensureWaView();
-      if (!waView) return { ok: false, error: 'WhatsApp Web açılamadı.' };
-      layoutWa();
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      try {
-        await waView.webContents.loadURL('https://web.whatsapp.com/send?phone=' + num);
-        /* Sohbet ekranının hazır olmasını bekle */
-        let ready = false;
-        for (let i = 0; i < 30; i++) {
-          await sleep(1000);
-          try {
-            ready = await waView.webContents.executeJavaScript(`!!(document.querySelector('#main header') || document.querySelector('[contenteditable="true"]'))`);
-          } catch { ready = false; }
-          if (ready) break;
-        }
-        if (!ready) return { ok: false, error: 'WhatsApp sohbeti açılamadı (giriş yapılmamış olabilir).' };
-        const b64 = fs.readFileSync(o.file).toString('base64');
-        const fname = path.basename(o.file).replace(/[^a-zA-Z0-9._-]/g, '');
-        const script = `(async () => {
-          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          const findBtn = () => document.querySelector('span[data-icon="plus"], span[data-icon="attach-menu-plus"], [data-testid="attach-menu-plus"], [data-testid="attach-btn"]');
-          const el = findBtn();
-          if (!el) return { ok: false, error: 'Ekle (+) düğmesi bulunamadı.' };
-          (el.closest('button') || el).click();
-          await sleep(600);
-          const items = Array.from(document.querySelectorAll('[role="button"], li, [role="menuitem"], button'));
-          const docItem = items.find((x) => /belge|document|\\.pdf/i.test(x.textContent || '') && !/foto|photo|kamera|camera|video|ses|audio|konum|location|kişi|contact|anket|poll/i.test(x.textContent || ''));
-          if (!docItem) return { ok: false, error: 'Belge menüsü bulunamadı.' };
-          docItem.click();
-          await sleep(700);
-          const input = document.querySelector('input[type="file"]:not([accept*="image"])') || document.querySelector('input[type="file"]');
-          if (!input) return { ok: false, error: 'Dosya seçici bulunamadı.' };
-          const bytes = Uint8Array.from(atob('${b64}'), (c) => c.charCodeAt(0));
-          const file = new File([bytes], '${fname}', { type: 'application/pdf' });
-          const dt = new DataTransfer();
-          dt.items.add(file);
-          input.files = dt.files;
-          input.dispatchEvent(new Event('change', { bubbles: true }));
-          await sleep(1500);
-          const send = document.querySelector('span[data-icon="send"], [data-testid="send"]');
-          if (!send) return { ok: false, error: 'Gönder düğmesi bulunamadı (önizleme açılmadı).' };
-          (send.closest('button') || send).click();
-          return { ok: true };
-        })()`;
-        const res = await waView.webContents.executeJavaScript(script);
-        return res || { ok: false, error: 'Bilinmeyen hata.' };
-      } catch (err) {
-        return { ok: false, error: String(err && err.message ? err.message : err) };
-      }
-    });
-
-    /* ---- WhatsApp Business API ile PDF gönder ---- */
-    ipcMain.handle('wa:sendPdf', async (_e, opts) => {
-      const o = opts || {};
-      try {
-        if (!o.token || !o.phoneId) return { ok: false, error: 'WhatsApp Business API bilgileri eksik. Ayarlar → WhatsApp Gönderim bölümünden girin.' };
-        const num = String(o.to || '').replace(/[^0-9]/g, '');
-        if (!num) return { ok: false, error: 'Telefon numarası yok.' };
-        if (!o.file || !fs.existsSync(o.file)) return { ok: false, error: 'PDF dosyası bulunamadı.' };
-        const buf = fs.readFileSync(o.file);
-        const form = new FormData();
-        form.append('messaging_product', 'whatsapp');
-        form.append('file', new Blob([buf], { type: 'application/pdf' }), path.basename(o.file));
-        const up = await fetch(`https://graph.facebook.com/v20.0/${o.phoneId}/media`, {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + o.token },
-          body: form
-        });
-        const upJson = await up.json().catch(() => ({}));
-        if (!up.ok || !upJson.id) return { ok: false, error: 'Medya yüklenemedi: ' + (upJson.error ? upJson.error.message : up.status) };
-        const send = await fetch(`https://graph.facebook.com/v20.0/${o.phoneId}/messages`, {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + o.token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            messaging_product: 'whatsapp',
-            to: num,
-            type: 'document',
-            document: { id: upJson.id, filename: path.basename(o.file), caption: o.caption || '' }
-          })
-        });
-        const sendJson = await send.json().catch(() => ({}));
-        if (!send.ok) return { ok: false, error: 'Gönderilemedi: ' + (sendJson.error ? sendJson.error.message : send.status) };
-        return { ok: true, id: sendJson.messages && sendJson.messages[0] ? sendJson.messages[0].id : null };
-      } catch (err) {
-        return { ok: false, error: String(err && err.message ? err.message : err) };
-      }
-    });
 
     /* ---- WhatsApp Lite: durum / başlat / QR ile gönder ---- */
     ipcMain.handle('wa-lite:status', () => {

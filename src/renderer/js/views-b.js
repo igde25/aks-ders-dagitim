@@ -644,83 +644,33 @@
   N.print = { open: openPrintDialog, fit: (area) => fitSheetPrint(area) };
 
   /* ---------- Ortak gönderim akışı ----------
-     Sıra: WhatsApp Lite (QR oturumu) → Business API → Lite bekleme/QR → WhatsApp Web → yalnızca PDF */
+     WhatsApp Lite (QR oturumu) üzerinden gönderir; oturum yoksa QR gösterip sıraya alır. */
   async function dispatchSend(phone, file, caption) {
     if (!phone) {
       ui.toast('Telefon numarası girin', 'PDF hazır: ' + file, 'warn', 6000);
       return null;
     }
-    const token = store.state.settings.waToken;
-    const phoneId = store.state.settings.waPhoneId;
     const liteReady = !!(window.noctis && window.noctis.waLiteSendPdf && window.noctis.waLiteStatus);
-    const showQr = (res) => {
-      if (res && res.qr && typeof N._waLiteUI === 'function') N._waLiteUI({ open: false, qr: res.qr, pending: true });
-    };
-
-    /* 1) WhatsApp Lite (QR oturumu): otomatik gönder */
-    let liteSt = null;
-    if (liteReady) liteSt = await window.noctis.waLiteStatus().catch(() => null);
-    if (liteReady && liteSt && (liteSt.open || liteSt.hasCreds)) {
-      ui.toast('Gönderiliyor…', phone, 'info', 3000);
-      const res = await window.noctis.waLiteSendPdf({ to: phone, file, caption });
-      if (res && res.ok) {
-        store.log('WhatsApp gönderildi: ' + phone, 'upload');
-        ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
-        return res;
-      }
-      if (res && res.pending) {
-        showQr(res);
-        store.log('WhatsApp gönderimi bekliyor (QR): ' + phone, 'clock');
-        ui.toast('Gönderim sıraya alındı', 'QR okuttuğunuzda PDF otomatik gidecek · ' + phone, 'warn', 8000);
-        return res;
-      }
-      store.log('WhatsApp gönderim hatası: ' + ((res && res.error) || ''), 'alert');
-      /* hata: API yoluna düş */
+    if (!liteReady) {
+      ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + file, 'warn', 7000);
+      return null;
     }
-
-    /* 2) WhatsApp Business API */
-    if (token && phoneId && window.noctis && window.noctis.sendWhatsAppPdf) {
-      const res = await window.noctis.sendWhatsAppPdf({ to: phone, file, caption, token, phoneId });
-      if (res && res.ok) {
-        store.log('WhatsApp gönderildi: ' + phone + ' (Business API)', 'upload');
-        ui.toast('WhatsApp ile gönderildi', phone + ' · Business API', 'success');
-        return res;
-      }
-      ui.toast('API ile gönderilemedi', (res && res.error) || '', 'error', 7000);
-    }
-
-    /* 3) Oturum daha önce başlamadı: başlat, QR göster, gönderimi beklemeye al */
-    if (liteReady) {
-      ui.toast('Gönderiliyor…', phone, 'info', 3000);
-      const res = await window.noctis.waLiteSendPdf({ to: phone, file, caption });
-      if (res && res.ok) {
-        store.log('WhatsApp gönderildi: ' + phone, 'upload');
-        ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
-        return res;
-      }
-      if (res && res.pending) {
-        showQr(res);
-        store.log('WhatsApp gönderimi bekliyor (QR): ' + phone, 'clock');
-        ui.toast('QR okutun', 'Gönderim otomatik tamamlanacak · ' + phone, 'warn', 8000);
-        return res;
-      }
-      ui.toast('Gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + file, 'error', 8000);
+    ui.toast('Gönderiliyor…', phone, 'info', 3000);
+    const res = await window.noctis.waLiteSendPdf({ to: phone, file, caption });
+    if (res && res.ok) {
+      store.log('WhatsApp gönderildi: ' + phone, 'upload');
+      ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
       return res;
     }
-
-    /* 4) Son çare: gömülü WhatsApp Web (deneysel) */
-    if (window.noctis && window.noctis.sendWhatsAppWeb) {
-      const res = await window.noctis.sendWhatsAppWeb({ phone, file });
-      if (res && res.ok) {
-        store.log('WhatsApp gönderildi: ' + phone + ' (Web)', 'upload');
-        ui.toast('WhatsApp ile gönderildi', phone + ' · WhatsApp Web', 'success');
-        return res;
-      }
-      ui.toast('Otomatik gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + file, 'warn', 9000);
+    if (res && res.pending) {
+      if (res.qr && typeof N._waLiteUI === 'function') N._waLiteUI({ open: false, qr: res.qr, pending: true });
+      store.log('WhatsApp gönderimi bekliyor (QR): ' + phone, 'clock');
+      ui.toast('Gönderim sıraya alındı', 'QR okuttuğunuzda PDF otomatik gidecek · ' + phone, 'warn', 8000);
       return res;
     }
-    ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + file, 'warn', 7000);
-    return null;
+    store.log('WhatsApp gönderim hatası: ' + ((res && res.error) || ''), 'alert');
+    ui.toast('Gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + file, 'error', 8000);
+    return res;
   }
 
   /* PDF üret ve gönder */
@@ -792,7 +742,6 @@
       width: '720px',
       body: `<div class="wa-panel">
         <div class="wa-bar">
-          <button class="btn btn-ghost btn-sm" data-wa-toggle>${icon('table')} WhatsApp Web'i Aç</button>
           <span class="faint" style="font-size:10.5px">PDF, İndirilenler klasörüne kaydedilir.</span>
         </div>
         <div class="wa-lite">
@@ -833,18 +782,6 @@
       </div>`,
       foot: `<button class="btn btn-ghost" data-close>Kapat</button>`,
       async onMount(wrap) {
-        const wb = wrap.querySelector('[data-wa-toggle]');
-        const setState = (open) => {
-          wb.dataset.open = open ? '1' : '0';
-          wb.innerHTML = open ? `${icon('x')} WhatsApp Web'i Kapat` : `${icon('table')} WhatsApp Web'i Aç`;
-          store.mutate((st) => { st.settings.waOpen = open; }, { silent: true });
-        };
-        wb.addEventListener('click', async () => {
-          if (!(window.noctis && window.noctis.toggleWhatsApp)) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
-          const open = wb.dataset.open === '1';
-          setState(await window.noctis.toggleWhatsApp(!open));
-        });
-
         /* ---- WhatsApp Lite (QR oturumu · arka planda otomatik gönderim) ---- */
         const liteStatus = wrap.querySelector('.wa-lite-status');
         const liteQr = wrap.querySelector('.wa-lite-qr');
@@ -2094,15 +2031,17 @@
     return `<div class="card" style="margin-top:16px">
       <div class="panel-head"><div class="panel-title">${icon('link')} Birebir</div><span class="pill accent">${rows.length} kart</span><span class="panel-sub">PDF indir veya doğrudan WhatsApp'tan gönder</span></div>
       <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Öğrenci</th><th>Ders</th><th>Süre</th><th>Sınıf</th><th>Telefon</th><th style="text-align:right">İşlem</th></tr></thead>
+        <thead><tr><th>Öğrenci</th><th>Ders</th><th>Süre</th><th>Sınıf</th><th>Kredi</th><th>Telefon</th><th style="text-align:right">İşlem</th></tr></thead>
         <tbody>${rows.map((r) => {
           const std = (s.students || []).find((x) => normTr(x.name) === normTr(r.name));
           const phone = std ? std.phone || '' : '';
+          const cred = std && N.oto && N.oto.credit ? N.oto.credit(std) : null;
           return `<tr>
             <td><div class="cell-title">${esc(r.name)}</div>${r.note ? `<div class="cell-sub">${esc(r.note)}</div>` : ''}</td>
             <td><span class="pill accent">${esc(r.lesson)}</span></td>
             <td><span class="mono">${esc(r.dur)}</span></td>
             <td>${esc(r.cls || '—')}</td>
+            <td>${cred ? `<span class="mono" style="font-size:11px">${cred.total} / ${cred.remaining}</span><div class="cell-sub">toplam / kalan</div>` : '<span class="faint">—</span>'}</td>
             <td>${phone ? `<span class="mono" style="font-size:11px">${esc(phone)}</span>` : '<span class="faint">kayıtlı değil</span>'}</td>
             <td><div class="row-actions" style="justify-content:flex-end;display:flex;gap:4px">
               <button class="btn-icon" data-rb-pdf data-name="${esc(r.name)}" data-lesson="${esc(r.lesson)}" title="Birebir kartını PDF indir">${icon('download')}</button>
@@ -2421,14 +2360,6 @@
               <button class="choice ${s.settings.logoShape === 'rect' ? 'active' : ''}" data-logo-shape="rect">Dikdörtgen</button>
             </div>
             <div class="form-note" style="margin-top:8px">PNG, JPG veya SVG yükleyebilirsiniz · Önerilen: 512×512</div>
-          </div>
-
-          <div class="card panel">
-            <div class="panel-head"><div class="panel-title">${icon('table')} WhatsApp Gönderim</div></div>
-            <div class="setting-info" style="margin-bottom:10px"><b>WhatsApp Business API</b><small>PDF'leri numaraya otomatik göndermek için Meta işletme hesabı bilgileri. Bilgiler yalnızca bu cihazda saklanır.</small></div>
-            <div class="field" style="margin-bottom:12px"><label>Erişim Anahtarı (Access Token)</label><input class="input" type="password" data-setting="waToken" value="${esc(s.settings.waToken || '')}" placeholder="EAAG..." /></div>
-            <div class="field"><label>Telefon Numarası ID</label><input class="input" data-setting="waPhoneId" value="${esc(s.settings.waPhoneId || '')}" placeholder="123456789012345" /></div>
-            <div class="form-note" style="margin-top:8px">Meta for Developers → WhatsApp Business platformundan alınır. Alıcı numarası ülke koduyla (ör. 90555…) yazılmalıdır.</div>
           </div>
 
           <div class="card panel">

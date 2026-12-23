@@ -231,7 +231,6 @@
         guidance: { enabled: false, name: 'Rehberlik', day: 4, hour: 7 },
         logo: '',
         logoShape: 'circle',
-        waOpen: false,
         accent: 'aurora',
         theme: 'light'
       },
