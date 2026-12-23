@@ -325,6 +325,18 @@
         ui.toast('WhatsApp bağlandı', 'QR okundu, panel gizlendi', 'success');
       });
     }
+    /* WhatsApp Lite (Baileys) durum güncellemeleri */
+    if (window.noctis && window.noctis.onWaLite) {
+      window.noctis.onWaLite((d) => {
+        N.waLite = d;
+        if (typeof N._waLiteUI === 'function') N._waLiteUI(d);
+        if (d && d.sent) {
+          if (d.sent.ok) ui.toast('WhatsApp ile gönderildi', d.sent.to + ' · PDF arka planda yollandı', 'success');
+          else ui.toast('Gönderilemedi', (d.sent.error || '') + (d.sent.file ? ' · ' + d.sent.file : ''), 'error', 8000);
+        }
+        if (d && d.loggedOut) ui.toast('WhatsApp oturumu kapandı', 'Tekrar QR ile bağlanın', 'warn');
+      });
+    }
     window.__NOCTIS_READY__ = true;
   }
 

@@ -41,5 +41,9 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "xlsx": "^0.18.5"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.3.0",
+    "qrcode": "^1.5.4"
   }
 }

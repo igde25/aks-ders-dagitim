@@ -63,6 +63,91 @@ function layoutWa() {
   waView.setBounds({ x: 0, y: Math.max(0, h - height - 8), width, height });
 }
 
+/* ---- WhatsApp Lite (Baileys): QR ile bağlan, arka planda kal, PDF'i numaraya gönder ---- */
+let waLite = null;
+let waLiteStarting = null;
+let waLitePending = null;
+
+function waLiteEmit(payload) {
+  if (win && !win.isDestroyed()) win.webContents.send('wa-lite:update', payload);
+}
+
+async function waLiteDeliver(entry, p) {
+  try {
+    const jid = p.to + '@s.whatsapp.net';
+    const res = await entry.sock.sendMessage(jid, {
+      document: fs.readFileSync(p.file),
+      fileName: path.basename(p.file),
+      mimetype: 'application/pdf',
+      caption: p.caption || ''
+    });
+    return { ok: true, to: p.to, file: p.file, id: res && res.key ? res.key.id : null };
+  } catch (err) {
+    return { ok: false, to: p.to, file: p.file, error: String(err && err.message ? err.message : err) };
+  }
+}
+
+async function waLiteConnect() {
+  if (waLite) return waLite;
+  if (waLiteStarting) return waLiteStarting;
+  waLiteStarting = (async () => {
+    const B = await import('@whiskeysockets/baileys');
+    const QRCode = require('qrcode');
+    const makeWASocket = B.makeWASocket || B.default;
+    const { useMultiFileAuthState, DisconnectReason } = B;
+    const dir = path.join(app.getPath('userData'), 'wa-lite');
+    const { state, saveCreds } = await useMultiFileAuthState(dir);
+    const sock = makeWASocket({
+      auth: state,
+      browser: ['AKS Ders Dagıtım Stüdyosu', 'Chrome', '1.0.0'],
+      printQRInTerminal: false,
+      connectTimeoutMs: 60000
+    });
+    const entry = { sock, open: false, qrData: null, hasCreds: !!(state.creds && state.creds.me) };
+    waLite = entry;
+    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('connection.update', async (u) => {
+      try {
+        if (u.qr) {
+          try { entry.qrData = await QRCode.toDataURL(u.qr, { margin: 1, width: 260 }); } catch { entry.qrData = null; }
+          waLiteEmit({ open: false, qr: entry.qrData, hasCreds: entry.hasCreds, running: true });
+        }
+        if (u.connection === 'open') {
+          entry.open = true;
+          entry.qrData = null;
+          entry.hasCreds = true;
+          waLiteEmit({ open: true, qr: null, hasCreds: true, running: true });
+          if (waLitePending) {
+            const p = waLitePending;
+            waLitePending = null;
+            const r = await waLiteDeliver(entry, p);
+            waLiteEmit({ sent: r });
+          }
+        }
+        if (u.connection === 'close') {
+          entry.open = false;
+          let code = 0;
+          try { code = u.lastDisconnect && u.lastDisconnect.error && u.lastDisconnect.error.output ? u.lastDisconnect.error.output.statusCode : 0; } catch { /* yoksay */ }
+          const loggedOut = code === DisconnectReason.loggedOut;
+          waLite = null;
+          waLiteEmit({ open: false, qr: null, hasCreds: loggedOut ? false : entry.hasCreds, running: false, loggedOut });
+          if (loggedOut) {
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* yoksay */ }
+          } else {
+            setTimeout(() => { waLiteConnect().catch(() => {}); }, 2500);
+          }
+        }
+      } catch (e) { console.log('WA_LITE_UPDATE_ERR', e && e.message); }
+    });
+    return entry;
+  })();
+  try {
+    return await waLiteStarting;
+  } finally {
+    waLiteStarting = null;
+  }
+}
+
 function dataFile() {
   return path.join(app.getPath('userData'), 'noctis-data.json');
 }
@@ -274,8 +359,29 @@ function createWindow() {
             if (pdfRes && pdfRes.file) fs.unlinkSync(pdfRes.file);
           } catch (e) { pdfRes = { ok: false, error: String(e) }; }
           console.log('SMOKE_PDF', JSON.stringify(pdfRes));
+          /* WhatsApp Lite: preload API + panel + ESM içe aktarım (paketli asar) */
+          let waLiteRes = { api: false, panel: false, imp: false };
+          try {
+            const r = await win.webContents.executeJavaScript(`(async () => {
+              const out = { api: !!(window.noctis && window.noctis.waLiteStatus) };
+              if (out.api) { const s = await window.noctis.waLiteStatus(); out.status = !!(s && ('open' in s)); }
+              try {
+                N.wa.open();
+                await new Promise((r) => setTimeout(r, 400));
+                const wrap = document.querySelector('.wa-panel');
+                out.panel = !!(wrap && wrap.querySelector('.wa-lite-qr') && wrap.querySelector('.wa-lite-status'));
+                const cb = document.querySelector('.modal [data-close]');
+                if (cb) cb.click();
+              } catch (e) { out.panel = false; out.err = String(e); }
+              return out;
+            })()`);
+            waLiteRes = Object.assign({ imp: false }, r);
+          } catch (e) { waLiteRes = { api: false, panel: false, imp: false, error: String(e) }; }
+          try { await import('@whiskeysockets/baileys'); waLiteRes.imp = true; } catch (e) { console.log('WALITE_IMPORT_ERR', String(e && e.message)); }
+          console.log('SMOKE_WALITE', JSON.stringify(waLiteRes));
           const allViews = Object.values(result.views).every(Boolean);
-          app.exit(result.ready && allViews && result.bounds && result.validation && result.quickDrag && result.lock && result.planModal && result.programsModal && result.printModal && result.planRules && result.diff && result.dayRuleRespected && result.teacherDailyRespected && result.theme === 'light' && errors.length === 0 && result.errors.length === 0 && pdfRes && pdfRes.ok ? 0 : 1);
+          const waLiteOk = waLiteRes.api && waLiteRes.status && waLiteRes.panel && waLiteRes.imp;
+          app.exit(result.ready && allViews && result.bounds && result.validation && result.quickDrag && result.lock && result.planModal && result.programsModal && result.printModal && result.planRules && result.diff && result.dayRuleRespected && result.teacherDailyRespected && result.theme === 'light' && errors.length === 0 && result.errors.length === 0 && pdfRes && pdfRes.ok && waLiteOk ? 0 : 1);
         } catch (err) {
           console.error('SMOKE_FAIL', err && err.message);
           app.exit(1);
@@ -583,7 +689,51 @@ if (!gotLock) {
       }
     });
 
-    /* ---- PDF üret: verilen HTML'i A4 PDF'e çevirip İndirilenler'e kaydet ---- */    ipcMain.handle('pdf:export', async (_e, opts) => {
+    /* ---- WhatsApp Lite: durum / başlat / QR ile gönder ---- */
+    ipcMain.handle('wa-lite:status', () => {
+      if (waLite) return { open: waLite.open, qr: waLite.qrData, hasCreds: waLite.hasCreds, running: true, pending: !!waLitePending };
+      const dir = path.join(app.getPath('userData'), 'wa-lite');
+      let hasCreds = false;
+      try { hasCreds = fs.existsSync(path.join(dir, 'creds.json')); } catch { /* yoksay */ }
+      return { open: false, qr: null, hasCreds, running: false, pending: !!waLitePending };
+    });
+
+    ipcMain.handle('wa-lite:start', async () => {
+      try {
+        await waLiteConnect();
+        return { ok: true, open: waLite ? waLite.open : false, qr: waLite ? waLite.qrData : null };
+      } catch (err) {
+        return { ok: false, error: String(err && err.message ? err.message : err) };
+      }
+    });
+
+    ipcMain.handle('wa-lite:sendPdf', async (_e, opts) => {
+      const o = opts || {};
+      const num = String(o.to || '').replace(/[^0-9]/g, '');
+      if (!num) return { ok: false, error: 'Telefon numarası yok.' };
+      if (!o.file || !fs.existsSync(o.file)) return { ok: false, error: 'PDF dosyası bulunamadı.' };
+      try {
+        await waLiteConnect();
+      } catch (err) {
+        return { ok: false, error: 'WhatsApp oturumu başlatılamadı: ' + String(err && err.message ? err.message : err) };
+      }
+      if (waLite && waLite.open) return waLiteDeliver(waLite, { to: num, file: o.file, caption: o.caption || '' });
+      /* Oturum yok: gönderimi beklemeye al — QR okutulunca otomatik yollanır */
+      waLitePending = { to: num, file: o.file, caption: o.caption || '' };
+      return { ok: false, pending: true, qr: waLite ? waLite.qrData : null, error: 'QR bekleniyor — QR okutulduğunda gönderim kendiliğinden tamamlanır.' };
+    });
+
+    ipcMain.handle('wa-lite:logout', () => {
+      waLitePending = null;
+      if (waLite && waLite.sock) { try { waLite.sock.logout(); } catch { /* yoksay */ } }
+      const dir = path.join(app.getPath('userData'), 'wa-lite');
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* yoksay */ }
+      waLite = null;
+      return true;
+    });
+
+    /* ---- PDF üret: verilen HTML'i A4 PDF'e çevirip İndirilenler'e kaydet ---- */
+    ipcMain.handle('pdf:export', async (_e, opts) => {
       const o = opts || {};
       let tmp = null;
       try {

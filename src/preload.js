@@ -15,5 +15,14 @@ contextBridge.exposeInMainWorld('noctis', {
   sendWhatsAppWeb: (opts) => ipcRenderer.invoke('wa:sendViaWeb', opts),
   exportPdf: (opts) => ipcRenderer.invoke('pdf:export', opts),
   sendWhatsAppPdf: (opts) => ipcRenderer.invoke('wa:sendPdf', opts),
+  waLiteStatus: () => ipcRenderer.invoke('wa-lite:status'),
+  waLiteStart: () => ipcRenderer.invoke('wa-lite:start'),
+  waLiteSendPdf: (opts) => ipcRenderer.invoke('wa-lite:sendPdf', opts),
+  waLiteLogout: () => ipcRenderer.invoke('wa-lite:logout'),
+  onWaLite: (cb) => {
+    const h = (_e, d) => cb(d);
+    ipcRenderer.on('wa-lite:update', h);
+    return () => ipcRenderer.removeListener('wa-lite:update', h);
+  },
   platform: process.platform
 });

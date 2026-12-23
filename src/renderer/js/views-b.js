@@ -649,12 +649,19 @@
     const otoGroups = (s.otoSheet && s.otoSheet.lessonGroups) || [];
     ui.modal({
       title: 'WhatsApp Gönderim',
-      sub: 'PDF hazırla · WhatsApp Web ile gönder',
+      sub: 'QR ile bağlan · "Gönder" deyince PDF numaraya kendiliğinden gider',
       width: '720px',
       body: `<div class="wa-panel">
         <div class="wa-bar">
           <button class="btn btn-ghost btn-sm" data-wa-toggle>${icon('table')} WhatsApp Web'i Aç</button>
-          <span class="faint" style="font-size:10.5px">PDF, İndirilenler klasörüne kaydedilir; dosyayı WhatsApp'tan gönderin.</span>
+          <span class="faint" style="font-size:10.5px">PDF, İndirilenler klasörüne kaydedilir.</span>
+        </div>
+        <div class="wa-lite">
+          <div class="wa-lite-head">
+            <span class="wa-lite-status"><span class="dot"></span> Otomatik gönderim · durum alınıyor…</span>
+            <button class="btn btn-ghost btn-sm" data-wa-lite>${icon('link')} QR / Bağlan</button>
+          </div>
+          <div class="wa-lite-qr"><div class="wa-lite-hint">QR kod burada görünecek · telefonunuzdan WhatsApp → Bağlı cihazlar ile okutun</div></div>
         </div>
         <div class="wa-sec">
           <div class="wa-sec-title">${icon('users')} Öğretmen Programları</div>
@@ -686,6 +693,49 @@
           const open = wb.dataset.open === '1';
           setState(await window.noctis.toggleWhatsApp(!open));
         });
+
+        /* ---- WhatsApp Lite (QR oturumu · arka planda otomatik gönderim) ---- */
+        const liteStatus = wrap.querySelector('.wa-lite-status');
+        const liteQr = wrap.querySelector('.wa-lite-qr');
+        const renderLite = (d) => {
+          if (!wrap.isConnected || !d || !liteStatus || !liteQr) return;
+          if (d.open) {
+            liteStatus.innerHTML = '<span class="dot on"></span> Bağlı · gönderim arka planda çalışıyor';
+            liteQr.innerHTML = '<div class="wa-lite-ok">Oturum açık. "Gönder" dediğinizde PDF, ilgili numaraya kendiliğinden gider.</div>';
+          } else if (d.qr) {
+            liteStatus.innerHTML = '<span class="dot"></span> QR bekleniyor · telefonunuzdan okutun';
+            liteQr.innerHTML = `<img src="${d.qr}" alt="WhatsApp QR" />`;
+          } else if (d.pending) {
+            liteStatus.innerHTML = '<span class="dot"></span> Gönderim bekliyor · QR okutunca yollanacak';
+            liteQr.innerHTML = '<div class="wa-lite-hint">Gönderim sıraya alındı; QR okuttuğunuzda PDF otomatik gönderilecek.</div>';
+          } else {
+            liteStatus.innerHTML = '<span class="dot"></span> Bağlanıyor… · QR hazırlanıyor';
+            liteQr.innerHTML = '<div class="wa-lite-hint">QR kod hazırlanıyor…</div>';
+          }
+        };
+        N._waLiteUI = renderLite;
+        const liteBtn = wrap.querySelector('[data-wa-lite]');
+        if (liteBtn) liteBtn.addEventListener('click', async () => {
+          if (!(window.noctis && window.noctis.waLiteStart)) return ui.toast('Yalnızca masaüstü uygulamada', '', 'warn');
+          liteBtn.disabled = true;
+          const res = await window.noctis.waLiteStart();
+          liteBtn.disabled = false;
+          if (!res || !res.ok) return ui.toast('Başlatılamadı', (res && res.error) || '', 'error');
+          renderLite({ open: res.open, qr: res.qr, running: true });
+        });
+        if (window.noctis && window.noctis.waLiteStatus) {
+          window.noctis.waLiteStatus().then((st) => {
+            if (!st) return;
+            renderLite(st);
+            if (!st.open && window.noctis.waLiteStart) {
+              window.noctis.waLiteStart().then((r) => { if (r && r.ok) renderLite({ open: r.open, qr: r.qr, running: true }); }).catch(() => {});
+            }
+          }).catch(() => {});
+        } else {
+          renderLite({ open: false, qr: null, running: false });
+          if (liteStatus) liteStatus.innerHTML = '<span class="dot"></span> Otomatik gönderim yalnızca masaüstü uygulamada';
+          if (liteQr) liteQr.innerHTML = '';
+        }
         wrap.querySelectorAll('[data-wa-pdf]').forEach((b) => b.addEventListener('click', async () => {
           if (!(window.noctis && window.noctis.exportPdf)) return ui.toast('PDF yalnızca masaüstü uygulamada', '', 'warn');
           const type = b.dataset.waPdf;
@@ -714,22 +764,53 @@
           const gen = await window.noctis.exportPdf({ html, landscape: false, filename });
           if (!gen || !gen.ok) return pdfDone(gen);
           try { await navigator.clipboard.writeText(gen.file); } catch { /* yoksay */ }
+          const phone = phoneOf(key);
+          if (!phone) return ui.toast('Telefon numarası girin', 'PDF hazır: ' + gen.file, 'warn', 6000);
           const token = store.state.settings.waToken;
           const phoneId = store.state.settings.waPhoneId;
-          const phone = phoneOf(key);
-          if (!token || !phoneId) {
-            if (phone && window.noctis.sendWhatsAppWeb) {
-              const res = await window.noctis.sendWhatsAppWeb({ phone, file: gen.file });
-              if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
-              return ui.toast('Otomatik gönderilemedi', ((res && res.error) || '') + ' · PDF hazır: ' + gen.file, 'warn', 9000);
+          const liteReady = !!(window.noctis && window.noctis.waLiteSendPdf && window.noctis.waLiteStatus);
+          const showQr = (res) => {
+            if (res && res.qr && typeof N._waLiteUI === 'function') N._waLiteUI({ open: false, qr: res.qr, pending: true });
+          };
+
+          /* 1) WhatsApp Lite (QR oturumu): otomatik gönder */
+          let liteSt = null;
+          if (liteReady) liteSt = await window.noctis.waLiteStatus().catch(() => null);
+          if (liteReady && liteSt && (liteSt.open || liteSt.hasCreds)) {
+            const res = await window.noctis.waLiteSendPdf({ to: phone, file: gen.file, caption });
+            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
+            if (res && res.pending) {
+              showQr(res);
+              return ui.toast('Gönderim sıraya alındı', 'QR okuttuğunuzda PDF otomatik gidecek · ' + phone, 'warn', 8000);
             }
-            return ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + gen.file, 'warn', 7000);
+            /* hata: API yoluna düş */
           }
-          if (!phone) return ui.toast('Telefon numarası girin', 'PDF hazır: ' + gen.file, 'warn', 6000);
-          if (!window.noctis.sendWhatsAppPdf) return ui.toast('Gönderim yalnızca masaüstü uygulamada', '', 'warn');
-          const res = await window.noctis.sendWhatsAppPdf({ to: phone, file: gen.file, caption, token, phoneId });
-          if (res && res.ok) ui.toast('WhatsApp ile gönderildi', phone, 'success');
-          else ui.toast('Gönderilemedi', (res && res.error) || '', 'error', 7000);
+
+          /* 2) WhatsApp Business API */
+          if (token && phoneId && window.noctis && window.noctis.sendWhatsAppPdf) {
+            const res = await window.noctis.sendWhatsAppPdf({ to: phone, file: gen.file, caption, token, phoneId });
+            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · Business API', 'success');
+            ui.toast('API ile gönderilemedi', (res && res.error) || '', 'error', 7000);
+          }
+
+          /* 3) Oturum daha önce başlamadı: başlat, QR göster, gönderimi beklemeye al */
+          if (liteReady) {
+            const res = await window.noctis.waLiteSendPdf({ to: phone, file: gen.file, caption });
+            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · QR oturumu', 'success');
+            if (res && res.pending) {
+              showQr(res);
+              return ui.toast('QR okutun', 'Gönderim otomatik tamamlanacak · ' + phone, 'warn', 8000);
+            }
+            return ui.toast('Gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + gen.file, 'error', 8000);
+          }
+
+          /* 4) Son çare: gömülü WhatsApp Web (deneysel) */
+          if (window.noctis && window.noctis.sendWhatsAppWeb) {
+            const res = await window.noctis.sendWhatsAppWeb({ phone, file: gen.file });
+            if (res && res.ok) return ui.toast('WhatsApp ile gönderildi', phone + ' · WhatsApp Web', 'success');
+            return ui.toast('Otomatik gönderilemedi', ((res && res.error) || '') + ' · PDF: ' + gen.file, 'warn', 9000);
+          }
+          return ui.toast('PDF hazır', 'Dosyayı WhatsApp\'tan gönderin: ' + gen.file, 'warn', 7000);
         };
         wrap.querySelectorAll('[data-wa-send]').forEach((b) => b.addEventListener('click', () => {
           const type = b.dataset.waSend;
