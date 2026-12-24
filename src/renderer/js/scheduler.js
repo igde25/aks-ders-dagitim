@@ -468,21 +468,27 @@
     /* Hücre süresi: yarım saatlik birebir dersler aynı hücreyi paylaşabilir */
     const slot = N.schedule.day(state.settings).flow.find((x) => x.kind === 'lesson' && x.hour === hour);
     const slotLen = slot ? slot.end - slot.start : 60;
-    const newMin = minutes && minutes > 0 ? Math.min(minutes, slotLen) : slotLen;
+    /* Hücre kapasitesi: en az 60 dk (1 saat) → 30 + 30 dk aynı hücrede iki ders barınabilir */
+    const cap = Math.max(slotLen, 60);
+    const newMin = minutes && minutes > 0 ? Math.min(minutes, cap) : slotLen;
 
     let sameDay = 0, classDay = 0, teacherDay = 0;
+    /* Hücre kapasitesi yalnızca BU sınıf için sayılır — başka sınıflar aynı saati kullanabilir */
+    const cellUsed = state.placements.reduce((m, q) => {
+      if (ignore.has(q.id) || q.day !== day || q.hour !== hour) return m;
+      const qpa = byId.get(q.assignmentId);
+      if (!qpa || !qpa.classIds.some((c) => a.classIds.includes(c))) return m;
+      return m + (q.minutes && q.minutes > 0 ? Math.min(q.minutes, cap) : slotLen);
+    }, 0);
+    const shareOk = cellUsed + newMin <= cap;
     for (const p of state.placements) {
       if (ignore.has(p.id)) continue;
       const pa = byId.get(p.assignmentId);
       if (!pa) continue;
       if (p.day === day && p.hour === hour) {
-        const pMin = p.minutes && p.minutes > 0 ? Math.min(p.minutes, slotLen) : slotLen;
-        /* Yarım saatlik (<=30 dk) birebir derslerden en fazla 2 tanesi aynı hücreyi paylaşabilir */
-        const halvesAtCell = state.placements.filter((q) => q.day === day && q.hour === hour && q.id !== p.id && q.minutes && q.minutes <= 30).length;
-        const shareOk = newMin <= 30 && pMin <= 30 && halvesAtCell < 2;
-        if (pa.classIds.some((c) => a.classIds.includes(c))) reasons.push('Sınıf bu saatte dolu.');
-        if (a.teacherId && pa.teacherId === a.teacherId && !shareOk) reasons.push('Öğretmen bu saatte başka bir derste.');
-        if (a.roomId && pa.roomId === a.roomId && !shareOk) reasons.push('Derslik bu saatte dolu.');
+        if (!shareOk && pa.classIds.some((c) => a.classIds.includes(c))) reasons.push('Sınıf bu saatte dolu.');
+        if (a.teacherId && pa.teacherId === a.teacherId) reasons.push('Öğretmen bu saatte başka bir derste.');
+        if (a.roomId && pa.roomId === a.roomId) reasons.push('Derslik bu saatte dolu.');
       }
       if (p.assignmentId === a.id && p.day === day) sameDay++;
       if (p.day === day && pa.classIds.some((c) => a.classIds.includes(c))) classDay++;

@@ -64,7 +64,11 @@
         ${icon(i.icon)}<span>${i.label}</span>
         ${i.badge ? `<span class="nav-badge">${i.badge()}</span>` : ''}
       </a>`).join('')}
-      ${g.group === 'Sistem' && N.multiSendCard ? `<div class="nav-send">${N.multiSendCard()}</div>` : ''}
+      ${g.group === 'Sistem' && N.sendPop ? `<button type="button" class="nav-send-head ${N.sendPop.isOpen() ? 'active' : ''}" data-send-pop-toggle>
+        ${icon('whatsapp')}<span>Toplu Gönderim</span>
+        <span class="nav-badge ${N.sendPop.count() ? 'on' : ''}">${N.sendPop.count() || ''}</span>
+        <span class="nav-send-caret">${N.sendPop.isOpen() ? '▾' : '◂'}</span>
+      </button>` : ''}
     </div>`).join('');
     el.innerHTML = `
       <div class="brand">
@@ -79,6 +83,8 @@
       document.body.classList.toggle('sidebar-collapsed');
     });
     if (N.bindSendCard) N.bindSendCard(el);
+    const popToggle = el.querySelector('[data-send-pop-toggle]');
+    if (popToggle && N.sendPop) popToggle.addEventListener('click', () => N.sendPop.toggle());
     const waBtn = el.querySelector('[data-wa]');
     if (waBtn) waBtn.dataset.ready = '1';
     const brand = el.querySelector('.brand');

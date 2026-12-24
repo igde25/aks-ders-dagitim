@@ -216,7 +216,7 @@
   };
 
   /* Manuel hücre girişi */
-  function commitManualPlacement({ cls, day, hour, lessonText, teacherText, roomId }) {
+  function commitManualPlacement({ cls, day, hour, lessonText, teacherText, roomId, minutes }) {
     const lower = (v) => v.toLocaleLowerCase('tr');
     const lesson = store.state.lessons.find((l) => lower(l.name) === lower(lessonText));
     const teacher = teacherText ? store.state.teachers.find((t) => lower(t.name) === lower(teacherText)) : null;
@@ -231,7 +231,7 @@
       weeklyHours: 1
     };
     const tempState = Object.assign({}, weekState(), { assignments: store.state.assignments.concat([temp]) });
-    const reasons = N.plan.validate(tempState, temp.id, day, hour);
+    const reasons = N.plan.validate(tempState, temp.id, day, hour, [], minutes || null);
     if (reasons.length) return { ok: false, reason: reasons[0] };
 
     mutatePlacements((st) => {
@@ -267,156 +267,100 @@
         if (roomId && !asg.roomId) asg.roomId = roomId;
       }
 
-      st.placements.push({ id: uid('plc'), assignmentId: asg.id, day, hour });
+      st.placements.push(Object.assign({ id: uid('plc'), assignmentId: asg.id, day, hour }, minutes && minutes > 0 ? { minutes } : {}));
       store.log(`Manuel ders eklendi: ${les.name} · ${cls.name}`, 'calendar');
     });
 
     return { ok: true };
   }
 
-  function openManualLesson(day, hour, cls, teacher) {
+  function openManualLesson(day, hour, cls, teacher, minutes) {
     const s = store.state;
     const dayName = s.settings.days[day] || ('Gün ' + (day + 1));
-    const lessonNames = s.lessons.map((l) => `<option value="${esc(l.name)}"></option>`).join('');
-    const armed = store.assignment(planUI.armed);
-    const qLes = armed ? store.lesson(armed.lessonId) : null;
-    const qTea = teacher || (armed ? store.teacher(armed.teacherId) : null);
     const initialClass = cls || (planUI.classPick ? store.klass(planUI.classPick) : null);
-    const qRoom = armed && armed.roomId ? armed.roomId : (initialClass ? initialClass.roomId || '' : '');
+    /* Hücrede kalan yer: 30 dk varsa ikinci 30 dk için alan */
+    const slot = N.schedule.day(s.settings).flow.find((f) => f.kind === 'lesson' && f.hour === hour);
+    const slotLen = slot ? slot.end - slot.start : 60;
+    /* Hücre kapasitesi en az 60 dk → 30 + 30 aynı hücrede */
+    const cap = Math.max(slotLen, 60);
+    const target0 = cls || initialClass || s.classes[0] || null;
+    const usedInCell = target0 ? activePlacements().reduce((m, p) => {
+      if (p.day !== day || p.hour !== hour) return m;
+      const a = store.assignment(p.assignmentId);
+      if (!a || !a.classIds.includes(target0.id)) return m;
+      return m + (p.minutes && p.minutes > 0 ? Math.min(p.minutes, cap) : slotLen);
+    }, 0) : 0;
+    const freeInCell = Math.max(0, cap - usedInCell);
+    /* Varsayılan süre: yer varsa 60, yarım yer varsa 30 */
+    const dur0 = minutes && minutes <= freeInCell ? minutes : (freeInCell >= 60 ? 60 : (freeInCell >= 30 ? 30 : 0));
 
     ui.modal({
       title: 'Manuel Ders Ekle',
       sub: `${cls ? cls.name : teacher ? teacher.name : ''} · ${dayName} · ${hour + 1}. saat`,
       body: `<div class="form-grid">
-        ${cls ? '' : `<div class="field span-2"><label>Sınıf</label>
-          <input class="input" name="class" list="manualClasses" value="${esc(initialClass ? initialClass.name : '')}" placeholder="Sınıf adı yazın ya da listeden seçin" autocomplete="off" />
-          <datalist id="manualClasses">${s.classes.map((c) => `<option value="${esc(c.name)}"></option>`).join('')}</datalist>
-        </div>`}
-        <div class="field span-2"><label>Öğrenci <span class="faint">(opsiyonel · çakışma denetlenir)</span></label>
-          <input class="input" name="student" list="manualStudents" value="" placeholder="Öğrenci adı yazın — sınıfındaki çakışma kontrol edilir" autocomplete="off" />
-          <datalist id="manualStudents">${(s.students || []).map((st) => `<option value="${esc(st.name)}"></option>`).join('')}</datalist>
-          <div class="form-note" data-student-note>Öğrenci seçilince sınıfı otomatik doldurulur ve o saatte sınıfın dolu olup olmadığı kontrol edilir.</div>
+        <div class="field span-2"><label>Süre</label>
+          <div class="mt-templates">
+            <button type="button" class="mt-chip ${dur0 === 30 ? 'active' : ''}" data-dur="30" ${freeInCell < 30 ? 'disabled' : ''}>30 dk</button>
+            <button type="button" class="mt-chip ${dur0 !== 30 ? 'active' : ''}" data-dur="60" ${freeInCell < 60 ? 'disabled' : ''}>60 dk</button>
+          </div>
+          <div class="form-note ${freeInCell <= 0 ? 'danger' : freeInCell < 30 ? 'warn' : 'ok'}" data-dur-note>${freeInCell <= 0
+            ? 'Bu hücre dolu — başka bir saat seçin.'
+            : freeInCell < 30
+              ? `Hücrede yalnızca ${freeInCell} dk yer var — 30 dk için yer yok.`
+              : freeInCell < cap
+                ? `Hücrede ${freeInCell} dk yer var: 30 dk seçerseniz ikinci 30 dk da eklenebilir.`
+                : `Tam hücre (${cap} dk) · 30 dk seçerseniz aynı hücreye ikinci bir 30 dk daha eklenebilir.`}</div>
         </div>
-        <div class="field span-2"><label>Ders</label>
+        <div class="field span-2"><label>Hazır Şablonlar</label>
           <div class="mt-templates">
             ${['Birebir', 'Soru Çözümü', 'Etüt', 'Deneme', 'Görüşme'].map((t) => `<button type="button" class="mt-chip" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}
           </div>
-          <input class="input" name="lesson" list="manualLessons" value="${esc(qLes ? qLes.name : '')}" placeholder="Şablon seçin ya da ders adını manuel yazın" autocomplete="off" />
-          <datalist id="manualLessons">${lessonNames}</datalist>
         </div>
-        <div class="field span-2"><label>Öğretmen</label>
-          ${teacher
-            ? `<input class="input" name="teacher" value="${esc(teacher.name)}" disabled />`
-            : `<select class="select" name="teacher"><option value="">— Atanmadı (boş) —</option>${s.teachers.map((t) => `<option value="${t.id}" ${qTea && qTea.id === t.id ? 'selected' : ''}>${esc(t.name)}${t.branch ? ' · ' + esc(t.branch) : ''}</option>`).join('')}</select>`}
-        </div>
-        <div class="field"><label>Derslik</label>
-          <select class="select" name="room"><option value="">— Atanmadı —</option>${s.rooms.map((r) => `<option value="${r.id}" ${qRoom === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
-        </div>
-        <div class="field"><label>Kısa Not</label>
+        <div class="field span-2"><label>Not <span class="faint">(hucreye manuel yazılan metin programa işlenir)</span></label>
           <input class="input" name="note" placeholder="örn. ETÜT / DENEME / görüşme" />
+          <div class="form-note">Not yazarsanız hücrede yalnızca bu metin görünür; şablon seçerseniz ders olarak işlenir.</div>
         </div>
-        <div class="field span-2"><div class="form-note">Kısa not yazarsanız hücrede sınıf/ders yerine yalnızca bu isim görünür.</div></div>
       </div>
-      <div class="form-note" style="margin-top:14px">Hazır şablonlara tıklayın ya da ders adını <b>manuel</b> yazın; listede olmayan adlar tanımlara otomatik eklenir. Öğrenci yazdığınızda sınıfı otomatik gelir ve <b>çakışma</b> kontrol edilir. Kaydederken çakışma denetlenir.</div>`,
+      <div class="form-note" style="margin-top:14px">Süreyi seçin, bir <b>şablon</b> ya da <b>not</b> girin — program <b>${esc((cls || initialClass || {}).name || '')}</b> · ${esc(dayName)} · ${hour + 1}. saat hücresine işlenir. <b>30 dk</b> seçerseniz aynı hücreye ikinci bir 30 dk daha eklenebilir.</div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Dersi Yerleştir</button>`,
       onMount(wrap, close) {
-        const classInput = wrap.querySelector('[name="class"]');
-        const lessonInput = wrap.querySelector('[name="lesson"]');
-        const teacherField = wrap.querySelector('[name="teacher"]');
-        const teacherSelect = teacherField && teacherField.tagName === 'SELECT' ? teacherField : null;
-        const roomSelect = wrap.querySelector('[name="room"]');
-        const studentInput = wrap.querySelector('[name="student"]');
-        const studentNote = wrap.querySelector('[data-student-note]');
-        let studentConflict = null;
+        let selectedTpl = '';
+        let dur = dur0;
+        const targetCls = cls || initialClass || s.classes[0] || null;
+        const durNote = wrap.querySelector('[data-dur-note]');
 
-        /* Hazır şablonlar: tıklayınca ders alanına yazılsın */
-        wrap.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => {
-          wrap.querySelectorAll('[data-tpl]').forEach((x) => x.classList.remove('active'));
+        /* Süre seçimi: 30 dk aynı hücreye ikinci 30 dk fırsatı verir */
+        wrap.querySelectorAll('[data-dur]').forEach((b) => b.addEventListener('click', () => {
+          if (b.disabled) return;
+          wrap.querySelectorAll('[data-dur]').forEach((x) => x.classList.remove('active'));
           b.classList.add('active');
-          lessonInput.value = b.dataset.tpl;
-          lessonInput.dispatchEvent(new Event('change'));
+          dur = parseInt(b.dataset.dur, 10);
+          if (durNote && freeInCell > 0) {
+            durNote.className = 'form-note ' + (dur === 30 && freeInCell >= 30 ? 'ok' : '');
+            durNote.textContent = dur === 30
+              ? `30 dk seçildi${freeInCell >= 30 && freeInCell < cap ? ` — hücrede ${freeInCell} dk yer var, ikinci 30 dk eklenebilir` : ' — aynı hücreye ikinci bir 30 dk daha eklenebilir'}.`
+              : `${dur} dk seçildi — hücre tamamen dolar.`;
+          }
         }));
 
-        /* Öğrenci yazılınca sınıfı getir + o saatte sınıf dolu mu bak */
-        const checkStudent = () => {
-          studentConflict = null;
-          if (!studentNote) return;
-          const nm = studentInput.value.trim();
-          if (!nm) {
-            studentNote.className = 'form-note';
-            studentNote.textContent = 'Öğrenci seçilince sınıfı otomatik doldurulur ve o saatte sınıfın dolu olup olmadığı kontrol edilir.';
-            return;
-          }
-          const std = N.util.matchName(nm, store.state.students);
-          if (!std) {
-            studentNote.className = 'form-note warn';
-            studentNote.textContent = 'Öğrenci bulunamadı — çakışma denetlenemez, yine de kaydedebilirsiniz.';
-            return;
-          }
-          const k = std.classId ? store.klass(std.classId) : null;
-          if (classInput && k) classInput.value = k.name;
-          if (!k) {
-            studentNote.className = 'form-note warn';
-            studentNote.textContent = 'Öğrencinin sınıfı kayıtlı değil — çakışma denetlenemedi.';
-            return;
-          }
-          const busy = activePlacements().find((p) => {
-            if (p.day !== day || p.hour !== hour) return false;
-            const a = store.assignment(p.assignmentId);
-            return a && a.classIds.includes(k.id);
-          });
-          if (busy) {
-            const ba = store.assignment(busy.assignmentId);
-            studentConflict = { cls: k, lesson: ba ? lessonName(ba.lessonId) : 'ders' };
-            studentNote.className = 'form-note danger';
-            studentNote.innerHTML = `${icon('alert')} <b>${esc(k.name)}</b> sınıfı bu saatte dolu: <b>${esc(studentConflict.lesson)}</b> — öğrenci bu derse giremez. Farklı bir saat seçin.`;
-          } else {
-            studentNote.className = 'form-note ok';
-            studentNote.innerHTML = `${icon('check')} <b>${esc(k.name)}</b> sınıfı bu saatte boş — çakışma yok.`;
-          }
-        };
-        if (studentInput) {
-          studentInput.addEventListener('change', checkStudent);
-          studentInput.addEventListener('input', () => { if (studentInput.value.trim().length > 2) checkStudent(); });
-        }
-
-        /* Ders/sınıf değişince ilgili atamanın öğretmeni ve dersliği otomatik seçilir */
-        const autoFill = () => {
-          const klass = cls || N.util.matchName(classInput ? classInput.value.trim() : '', store.state.classes);
-          const lesson = store.state.lessons.find((l) => l.name.toLocaleLowerCase('tr') === lessonInput.value.trim().toLocaleLowerCase('tr'));
-          if (!klass || !lesson) return;
-          const asg = store.state.assignments.find((a) => a.classIds.length === 1 && a.classIds[0] === klass.id && a.lessonId === lesson.id);
-          if (!asg) return;
-          if (teacherSelect && asg.teacherId) teacherSelect.value = asg.teacherId;
-          if (asg.roomId) roomSelect.value = asg.roomId;
-        };
-        lessonInput.addEventListener('change', autoFill);
-        if (classInput) classInput.addEventListener('change', autoFill);
+        /* Hazır şablonlar: tek seçimli */
+        wrap.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => {
+          const on = b.classList.contains('active');
+          wrap.querySelectorAll('[data-tpl]').forEach((x) => x.classList.remove('active'));
+          if (on) { selectedTpl = ''; return; }
+          b.classList.add('active');
+          selectedTpl = b.dataset.tpl;
+        }));
 
         wrap.querySelector('[data-save]').addEventListener('click', () => {
-          if (studentConflict) return ui.toast('Çakışma var', `${studentConflict.cls.name} sınıfı bu saatte dolu (${studentConflict.lesson})`, 'error');
+          if (freeInCell <= 0) return ui.toast('Bu hücre dolu', `${targetCls ? targetCls.name : ''} · ${dayName} · ${hour + 1}. saat`, 'error');
+          if (dur > freeInCell) return ui.toast('Yer yok', `Bu hücrede yalnızca ${freeInCell} dk yer var.`, 'error');
           const noteText = wrap.querySelector('[name="note"]') ? wrap.querySelector('[name="note"]').value.trim() : '';
-          const lessonText = lessonInput.value.trim();
-          let targetCls = cls;
-          if (!targetCls) {
-            const cn = classInput ? classInput.value.trim() : '';
-            if (!cn) return ui.toast('Sınıf gerekli', 'Sınıf adı yazın ya da seçin.', 'error');
-            targetCls = N.util.matchName(cn, store.state.classes);
-            if (!targetCls) {
-              store.mutate((st) => {
-                targetCls = { id: uid('cls'), name: cn, level: 'Genel', dailyMax: 8 };
-                st.classes.push(targetCls);
-              }, { silent: true });
-            }
-          }
-          /* Kısa not: hücrede yalnızca bu isim görünür */
+          if (!noteText && !selectedTpl) return ui.toast('Ders veya not gerekli', 'Hazır şablonlardan birine tıklayın ya da not yazın.', 'error');
+          if (!targetCls) return ui.toast('Sınıf gerekli', 'Önce bir sınıf tanımlayın.', 'error');
+
+          /* Not hücresi: elle yazılan metin programa işlenir */
           if (noteText) {
-            const busy = activePlacements().some((p) => {
-              if (p.day !== day || p.hour !== hour) return false;
-              const a = store.assignment(p.assignmentId);
-              return a && a.classIds.includes(targetCls.id);
-            });
-            if (busy) return ui.toast('Bu saat dolu', `${targetCls.name} · ${dayName} · ${hour + 1}. saat`, 'warn');
             mutatePlacements((st) => {
               let les = st.lessons.find((l) => l.name === 'NOT');
               if (!les) {
@@ -431,29 +375,34 @@
                 const placedN = st.placements.filter((p) => p.assignmentId === asg.id).length;
                 if (placedN >= asg.weeklyHours) asg.weeklyHours = placedN + 1;
               }
-              st.placements.push({ id: uid('plc'), assignmentId: asg.id, day, hour, note: noteText });
+              st.placements.push(Object.assign({ id: uid('plc'), assignmentId: asg.id, day, hour, note: noteText }, { minutes: dur }));
               store.log('Not kartı eklendi: ' + noteText, 'calendar');
             });
             close();
             return ui.toast('Not kartı eklendi', `${noteText} · ${dayName} · ${hour + 1}. saat`, 'success');
           }
-          if (!lessonText) return ui.toast('Ders adı gerekli', 'Bir ders yazın ya da seçin.', 'error');
+
+          /* Şablon: öğretmen/derslik sınıfın atamasından otomatik alınır */
+          const les = s.lessons.find((l) => l.name.toLocaleLowerCase('tr') === selectedTpl.toLocaleLowerCase('tr'));
+          const asg = les
+            ? s.assignments.find((a) => a.classIds.length === 1 && a.classIds[0] === targetCls.id && a.lessonId === les.id)
+            : null;
           const teacherText = teacher
             ? teacher.name
-            : teacherSelect
-              ? ((store.teacher(teacherSelect.value) || {}).name || '')
-              : (teacherField ? teacherField.value.trim() : '');
+            : (asg && asg.teacherId ? ((store.teacher(asg.teacherId) || {}).name || '') : '');
+          const roomId = (asg && asg.roomId) || targetCls.roomId || '';
           const res = commitManualPlacement({
             cls: targetCls,
             day,
             hour,
-            lessonText,
+            lessonText: selectedTpl,
             teacherText,
-            roomId: roomSelect.value
+            roomId,
+            minutes: dur
           });
           if (!res.ok) return ui.toast('Yerleştirilemedi', res.reason, 'error');
           close();
-          ui.toast('Ders yerleştirildi', `${targetCls.name} · ${dayName} · ${hour + 1}. saat`, 'success');
+          ui.toast('Ders yerleştirildi', `${selectedTpl} · ${targetCls.name} · ${dayName} · ${hour + 1}. saat · ${dur} dk`, 'success');
         });
       }
     });
@@ -522,7 +471,7 @@
   /* =====================================================
      PROGRAM
      ===================================================== */
-  const planUI = { mode: 'class', selected: { class: null, teacher: null, room: null }, teacherPick: null, classPick: null, armed: null, availEdit: false, collapsed: { pool: false, missing: true }, sideHidden: false, viewWeek: null, birebirMinutes: null };
+  const planUI = { mode: 'class', selected: { class: null, teacher: null, room: null }, teacherPick: null, classPick: '__all__', armed: null, availEdit: false, collapsed: { pool: false, missing: true }, sideHidden: false, viewWeek: null, birebirMinutes: null, sheet: false };
 
   /* --- Hafta düzenleme: bu hafta dışındaki bir haftada işlemler o haftanın dizisine yazılır --- */
   function isOtherWeek() { return !!planUI.viewWeek && planUI.viewWeek !== N.util.weekKey(new Date()); }
@@ -542,6 +491,29 @@
     });
   }
   function weekState() { return isOtherWeek() ? Object.assign({}, store.state, { placements: activePlacements() }) : store.state; }
+
+  /* Hücredeki boş yer (dk): 30 + 30 dk aynı hücrede iki ders barınabilir */
+  function cellFreeFor(day, hour, classId) {
+    const s = store.state;
+    const slot = N.schedule.day(s.settings).flow.find((f) => f.kind === 'lesson' && f.hour === hour);
+    const slotLen = slot ? slot.end - slot.start : 60;
+    const cap = Math.max(slotLen, 60);
+    if (!classId) return cap;
+    const used = activePlacements().reduce((m, p) => {
+      if (p.day !== day || p.hour !== hour) return m;
+      const a = store.assignment(p.assignmentId);
+      if (!a || !a.classIds.includes(classId)) return m;
+      return m + (p.minutes && p.minutes > 0 ? Math.min(p.minutes, cap) : slotLen);
+    }, 0);
+    return Math.max(0, cap - used);
+  }
+  function cellFreeMinutes(day, hour) {
+    const s = store.state;
+    const target = planUI.mode === 'class'
+      ? selectedEntity()
+      : (planUI.classPick ? store.klass(planUI.classPick) : null) || (s.classes[0] || null);
+    return cellFreeFor(day, hour, target ? target.id : null);
+  }
 
   /* PDF: öğretmen · ders · sınıf · saat tablosu (Ayarlar > Görünüm'den açılır) */
   function paperTeacherHours() {
@@ -1236,10 +1208,13 @@
       if (planUI.mode === 'class') planUI.teacherPick = pickedTeacherId;
       /* Öğretmen görünümünde sağ panel sınıf verisini gösterir */
       const teacherCls0 = planUI.mode === 'teacher' && entity ? s.assignments.filter((a) => a.teacherId === entity.id) : [];
+      /* '__all__' = sınıf filtresi yok (Tümü) */
       const pickedClassId = planUI.mode === 'teacher'
-        ? (planUI.classPick && s.classes.some((c) => c.id === planUI.classPick) ? planUI.classPick : ((teacherCls0[0] && teacherCls0[0].classIds[0]) || (s.classes[0] ? s.classes[0].id : null)))
+        ? (planUI.classPick === '__all__' ? null
+          : planUI.classPick && s.classes.some((c) => c.id === planUI.classPick) ? planUI.classPick
+            : ((teacherCls0[0] && teacherCls0[0].classIds[0]) || (s.classes[0] ? s.classes[0].id : null)))
         : null;
-      if (planUI.mode === 'teacher') planUI.classPick = pickedClassId;
+      if (planUI.mode === 'teacher' && planUI.classPick !== '__all__') planUI.classPick = pickedClassId;
       const teacherCardsHtml = (activeId) => `<div class="lux-tcards">${s.teachers.map((t) => {
         const rem = s.assignments.filter((a) => a.teacherId === t.id)
           .reduce((m, a) => m + Math.max(0, (Number(a.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === a.id).length), 0);
@@ -1353,73 +1328,148 @@
       }
       grid += `</div>`;
 
+      /* --- Çarşaf Düzenleme (ayrı sistem): gün × saat × tüm sınıflar, hücreden ekle/sil --- */
+      let sheetEdit = '';
+      if (planUI.sheet) {
+        const gd = s.settings.guidance;
+        const hourSlots = {};
+        sched.flow.filter((f) => f.kind === 'lesson').forEach((f) => { hourSlots[f.hour] = f; });
+        /* Gün kolonlu çarşaf: satırlar = gün × saat, kolonlar = sınıflar */
+        const rows = [];
+        for (let d = 0; d < days.length; d++) {
+          for (let h = 0; h < hours; h++) {
+            const slot = hourSlots[h];
+            const isGuidance = !isPast && gd && gd.enabled && d === Number(gd.day) && h === Number(gd.hour);
+            const cells = s.classes.map((c) => {
+              const ps = wkPlc.filter((p) => {
+                if (p.day !== d || p.hour !== h) return false;
+                const a = store.assignment(p.assignmentId);
+                return a && a.classIds.includes(c.id);
+              });
+              const conflict = ps.some((p) => conflicts.has(p.id));
+              const inner = ps.map((p) => {
+                const a = store.assignment(p.assignmentId);
+                const color = lessonColor(a.lessonId);
+                const main = p.note ? p.note : lessonName(a.lessonId);
+                const sub = p.note ? (p.minutes ? p.minutes + ' dk' : '') : (p.minutes ? `${p.minutes} dk · ` : '') + teacherName(a.teacherId);
+                return `<div class="sheet-chip ${p.locked ? 'locked' : ''} ${conflict ? 'conflict' : ''}" style="--lc:${color}">
+                  <b>${esc(main)}</b><small>${esc(sub)}</small>
+                  ${isPast ? '' : `<button class="chip-x" data-remove="${p.id}" title="Kaldır">×</button>`}
+                </div>`;
+              }).join('');
+              const freeHere = cellFreeFor(d, h, c.id);
+              const addable = !isPast && !isGuidance && freeHere >= 30;
+              return `<td class="sheet-cell ${conflict ? 'conflict' : ''} ${isGuidance ? 'guidance' : ''} ${addable ? 'addable' : ''}"
+                ${addable ? `data-sheet-add="${c.id}" data-day="${d}" data-hour="${h}"` : ''}>
+                ${isGuidance ? `<span class="guidance-tag">${icon('users')} Rehberlik</span>` : inner}
+                ${addable ? `<span class="sheet-plus" title="Ders ekle">${icon('plus')}</span>` : ''}
+              </td>`;
+            }).join('');
+            rows.push(`<tr class="${h === 0 ? 'sheet-day-start' : ''}">
+              <td class="sheet-day">${h === 0 ? `<b>${esc(days[d])}</b><small>${N.util.fmtDate(N.util.addDays(weekMonday, d))}</small>` : ''}</td>
+              <td class="sheet-hour"><b>${h + 1}</b><small>${slot ? N.schedule.fmt(slot.start) : ''}</small></td>
+              ${cells}
+            </tr>`);
+          }
+        }
+        sheetEdit = `<div class="sheet-wrap">
+          <div class="sheet-bar">
+            <span class="sheet-title">${icon('table')} Çarşaf Düzenleme</span>
+            <span class="sheet-hint">${isPast ? 'Geçmiş hafta · salt okunur' : 'Boş hücreye tıklayın → ders eklenir · × ile kaldırılır'}</span>
+          </div>
+          <div class="sheet-scroll">
+            <table class="sheet-table">
+              <thead><tr><th class="sheet-corner">Gün / Saat</th><th class="sheet-col-hour">Saat</th>${s.classes.map((c) => `<th>${esc(c.name)}</th>`).join('')}</tr></thead>
+              <tbody>${rows.join('')}</tbody>
+            </table>
+          </div>
+        </div>`;
+      }
+
       let palette = '';
       if (!isPast && entity && (planUI.mode === 'class' || planUI.mode === 'teacher')) {
         const teacherId = pickedTeacherId;
-        const pickedClass = pickedClassId ? store.klass(pickedClassId) : null;
 
-        const pool = s.assignments.filter((a) => planUI.mode === 'class'
-          ? a.teacherId === teacherId && a.classIds.includes(entity.id)
-          : a.teacherId === entity.id && (!pickedClassId || a.classIds.includes(pickedClassId)));
-        const withRem = pool.map((a) => ({
-          a,
-          rem: Math.max(0, (Number(a.weeklyHours) || 0) - wkPlc.filter((p) => p.assignmentId === a.id).length)
-        })).sort((x, y) => y.rem - x.rem);
+        /* === SAĞ PANEL · ÜST TABLO: Öğretmenler (No / Adı Soyadı / Branşı / T / K) === */
+        const tStats = (t) => {
+          const asgs = s.assignments.filter((a) => a.teacherId === t.id);
+          const total = asgs.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+          const done = asgs.reduce((m, a) => m + wkPlc.filter((p) => p.assignmentId === a.id).length, 0);
+          return { total, rem: Math.max(0, total - done) };
+        };
+        const teacherRows = s.teachers.map((t, i) => {
+          const st = tStats(t);
+          const on = t.id === teacherId;
+          return `<tr class="lp-row ${on ? 'active' : ''}" data-pick-teacher="${t.id}" title="${esc(t.name)}${t.branch ? ' · ' + esc(t.branch) : ''}">
+            <td class="lp-no">${i + 1}</td>
+            <td class="lp-name"><span class="lp-avatar" style="background:${N.gradFor(t.name)}">${esc((t.name || '?').trim().charAt(0).toLocaleUpperCase('tr'))}</span>${esc(t.name)}</td>
+            <td class="lp-branch">${esc(t.branch || '—')}</td>
+            <td class="lp-num">${st.total}</td>
+            <td class="lp-num lp-kalan ${st.rem ? 'has' : ''}">${st.rem}</td>
+          </tr>`;
+        }).join('');
 
-        /* --- Sol seçime göre ters panel: sınıf → öğretmen, öğretmen → sınıf --- */
-        const pickBlock = planUI.mode === 'class'
-          ? `<div class="lux-teacher-pick"><span class="lux-label">Öğretmen Seç</span></div>
-            ${teacherCardsHtml(teacherId)}`
-          : `<div class="lux-teacher-pick"><span class="lux-label">Sınıf Seç</span></div>
-            ${classCardsHtml(pickedClassId)}`;
-
-        /* --- Eşleşen karşı taraf rozetleri: öğretmenin tüm sınıflarındaki dersler (yazılan / kalan) --- */
-        const teacherAsgs = s.assignments.filter((a) => a.teacherId === pickedTeacherId);
-        const byClass = {};
-        teacherAsgs.forEach((a) => (a.classIds || []).forEach((cid) => {
-          if (!byClass[cid]) byClass[cid] = [];
-          byClass[cid].push(a);
-        }));
-        const lvRow = (a) => {
+        /* === SAĞ PANEL · ALT TABLO: seçili öğretmenin ders atamaları === */
+        const pickedTeacher = store.teacher(pickedTeacherId);
+        const asgOfTeacher = s.assignments.filter((a) => a.teacherId === pickedTeacherId
+          && (planUI.mode !== 'teacher' || !pickedClassId || (a.classIds || []).includes(pickedClassId)));
+        const asgRows = [];
+        asgOfTeacher.forEach((a) => {
           const total = Number(a.weeklyHours) || 0;
           const done = wkPlc.filter((p) => p.assignmentId === a.id).length;
           const rem = Math.max(0, total - done);
-          return `<span class="lux-lv ${rem ? '' : 'full'}" title="${esc(lessonName(a.lessonId))} · ${done} yazıldı · ${rem} kalan">${esc(lessonName(a.lessonId))}<i>${done}/${total}</i>${rem ? `<em>${rem}k</em>` : ''}</span>`;
-        };
-        const chipHtml = Object.keys(byClass).length
-          ? Object.entries(byClass).map(([cid, list]) => {
-            const k = store.klass(cid);
-            if (!k) return '';
-            const doneAll = list.reduce((m, a) => m + wkPlc.filter((p) => p.assignmentId === a.id).length, 0);
-            const totAll = list.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
-            return `<div class="lux-lv-class ${cid === (pickedClassId || (entity && entity.id)) ? 'active' : ''}">
-              <b>${icon('cap')} ${esc(k.name)}</b><span class="lux-lv-sum">${doneAll}/${totAll}</span>
-              <div class="lux-lv-list">${list.map(lvRow).join('')}</div>
-            </div>`;
-          }).join('')
-          : `<span class="lux-class-chip muted">ders yok</span>`;
+          const room = a.roomId ? store.room(a.roomId) : null;
+          const clsList = (a.classIds || []).map((cid) => store.klass(cid)).filter(Boolean);
+          (clsList.length ? clsList : [null]).forEach((k) => {
+            asgRows.push(`<tr class="lp-row ${planUI.armed === a.id ? 'active' : ''} ${rem ? '' : 'full'}" data-assign="${a.id}" draggable="${rem ? 'true' : 'false'}">
+              <td class="lp-name"><span class="lp-dot" style="background:${lessonColor(a.lessonId)}"></span>${esc(k ? k.name : '—')}</td>
+              <td class="lp-branch">${esc(k && k.level ? k.level : '—')}</td>
+              <td class="lp-lesson">${esc(lessonName(a.lessonId))}</td>
+              <td class="lp-num">${total}</td>
+              <td class="lp-num lp-kalan ${rem ? 'has' : ''}">${rem}</td>
+              <td class="lp-room">${esc(room ? room.name : '—')}</td>
+            </tr>`);
+          });
+        });
 
-        /* --- Ders listesi --- */
-        const items = withRem.map(({ a, rem }) => {
-          const total = Number(a.weeklyHours) || 0;
-          const pct = total ? Math.round(((total - rem) / total) * 100) : 100;
-          return `<button class="lux-lesson ${planUI.armed === a.id ? 'active' : ''} ${rem ? '' : 'done'}" data-assign="${a.id}" draggable="${rem ? 'true' : 'false'}" style="--lc:${lessonColor(a.lessonId)}">
-            <span class="lux-bar"></span>
-            <span class="lux-body">
-              <b>${esc(lessonName(a.lessonId))}</b>
-              <small>${planUI.mode === 'class' ? esc(teacherName(a.teacherId)) : esc(classNames(a.classIds))}</small>
-              <span class="lux-track"><span class="lux-fill" style="width:${pct}%"></span></span>
-            </span>
-            <span class="lux-count">${rem}</span>
-          </button>`;
-        }).join('');
+        /* Öğretmen modunda sınıf filtresi çipleri (üst tablo ile alt tablo arasında) */
+        const classFilter = planUI.mode === 'teacher'
+          ? `<div class="lp-filter"><span class="lux-label">Sınıf Filtresi</span>
+              <div class="lp-chips">
+                <button type="button" class="lp-chip ${!pickedClassId ? 'active' : ''}" data-pick-class="__all__">Tümü</button>
+                ${s.classes.map((c) => `<button type="button" class="lp-chip ${pickedClassId === c.id ? 'active' : ''}" data-pick-class="${c.id}">${esc(c.name)}</button>`).join('')}
+              </div>
+            </div>`
+          : '';
 
         palette = `<div class="card panel lux-panel ${planUI.collapsed.pool ? 'collapsed' : ''}">
           <div class="panel-head"><button class="panel-menu" data-side-toggle title="Sağ paneli gizle / aç">☰</button><div class="panel-title">${icon('zap')} Ders Havuzu</div><button class="panel-collapse" data-collapse="pool" title="Daralt / genişlet"></button></div>
-          ${pickBlock}
-          <div class="lux-classes">${chipHtml}</div>
-          <div class="lux-list">${items || '<div class="panel-sub">Bu seçim için ders yok.</div>'}</div>
-          <div class="plan-hint" style="margin-top:12px">Dersi <b>seçin</b>, programda boş hücreye <b>tıklayın</b> — yazılsın. Tekrar tıklayınca <b>kaldırılsın</b>.</div>
+
+          <div class="lp-block">
+            <div class="lp-cap">${icon('users')} Öğretmenler <i>${s.teachers.length}</i></div>
+            <div class="lp-scroll">
+              <table class="lp-table">
+                <thead><tr><th class="lp-no">No</th><th>Adı Soyadı</th><th>Branşı</th><th class="lp-num" title="Toplam saat">T</th><th class="lp-num" title="Kalan saat">K</th></tr></thead>
+                <tbody>${teacherRows || `<tr><td colspan="5" class="lp-empty">Öğretmen yok.</td></tr>`}</tbody>
+              </table>
+            </div>
+          </div>
+
+          ${classFilter}
+
+          <div class="lp-block">
+            <div class="lp-cap">${icon('layers')} Ders Atamaları <i>${asgRows.length}</i>
+              <small>${pickedTeacher ? esc(pickedTeacher.name) : 'Öğretmen seçin'}</small>
+            </div>
+            <div class="lp-scroll">
+              <table class="lp-table">
+                <thead><tr><th>Sınıf</th><th>Bölüm</th><th>Dersin Adı</th><th class="lp-num" title="Haftalık">H</th><th class="lp-num" title="Kalan">K</th><th>Derslik</th></tr></thead>
+                <tbody>${asgRows.join('') || `<tr><td colspan="6" class="lp-empty">Bu öğretmenin ataması yok.</td></tr>`}</tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="plan-hint" style="margin-top:12px">Öğretmen <b>seçin</b>, alttan dersi <b>tıklayın</b>, programda boş hücreye basın — yazılsın. Dolu hücrede <b>30 dk</b> yer varsa ikinci 30 dk da eklenebilir.</div>
           ${isFuture ? `<div class="plan-hint" style="margin-top:6px">${icon('calendar')} Gelecek hafta düzenleniyor · değişiklikler ${N.util.fmtDate(weekMonday)} haftasına kaydedilir.</div>` : ''}
         </div>`;
       }
@@ -1536,11 +1586,12 @@
                 <button class="btn-icon" data-week="${nextWeek}" title="Sonraki hafta">›</button>
               </div>
               ${planUI.mode === 'teacher' ? `<button class="btn btn-ghost btn-sm ${planUI.availEdit ? 'btn-lock-active' : ''}" data-avail-edit>${icon('lock')} ${planUI.availEdit ? 'İşaretleme açık' : 'Müsaitlik işaretle'}</button>` : ''}
+              <button class="btn btn-ghost btn-sm ${planUI.sheet ? 'btn-lock-active' : ''}" data-sheet-toggle title="Çarşaf görünümünde tüm sınıflar için ders ekle / sil">${icon('table')} Çarşaf</button>
               <div class="spacer"></div>
               ${entity && planUI.mode !== 'room' ? `<button class="btn btn-ghost btn-sm" data-wa-entity title="${planUI.mode === 'class' ? 'Sınıf programını WhatsApp grubuna gönder' : 'Öğretmen programını WhatsApp\'tan gönder'}">${icon('whatsapp')} WhatsApp</button>` : ''}
               <button class="btn btn-ghost btn-sm" data-print>${icon('eye')} Ön İzleme</button>
             </div>
-            ${grid}
+            ${planUI.sheet ? sheetEdit : grid}
           </div>
           <div class="plan-under ${planUI.sideHidden ? 'side-hidden' : ''}">
             ${planUI.sideHidden
@@ -1566,6 +1617,25 @@
         planUI.availEdit = !planUI.availEdit;
         N.app.renderCurrent();
       });
+      /* --- Çarşaf Düzenleme (ayrı sistem) --- */
+      const sheetBtn = root.querySelector('[data-sheet-toggle]');
+      if (sheetBtn) sheetBtn.addEventListener('click', () => {
+        planUI.sheet = !planUI.sheet;
+        planUI.armed = null;
+        N.app.renderCurrent();
+        ui.toast(planUI.sheet ? 'Çarşaf düzenleme açık' : 'Çarşaf kapatıldı',
+          planUI.sheet ? 'Boş hücreye tıklayın, ders eklelsin; × ile kaldırın.' : 'Tahtaya dönüldü.', 'info');
+      });
+      if (planUI.sheet) {
+        root.querySelectorAll('[data-sheet-add]').forEach((cell) => {
+          cell.addEventListener('click', (e) => {
+            if (e.target.closest('[data-remove]')) return;
+            const k = store.klass(cell.dataset.sheetAdd);
+            if (!k) return;
+            openManualLesson(parseInt(cell.dataset.day, 10), parseInt(cell.dataset.hour, 10), k);
+          });
+        });
+      }
       const waEntBtn = root.querySelector('[data-wa-entity]');
       if (waEntBtn) waEntBtn.addEventListener('click', () => { sendPlanEntity(); });
       const sel = root.querySelector('[data-entity]');
@@ -1676,12 +1746,14 @@
       cells.forEach((cell) => {
         cell.addEventListener('click', (e) => {
           if (e.target.closest('.lesson-chip')) return;
-          if (cell.querySelector('.lesson-chip')) return;
           const day = parseInt(cell.dataset.day, 10);
           const hour = parseInt(cell.dataset.hour, 10);
           if (planUI.armed) return tryPlaceAssignment(store.assignment(planUI.armed), day, hour, cell);
+          if (planUI.mode !== 'class' && planUI.mode !== 'teacher') return;
+          /* Hücrede yer varsa (30 + 30 dk) dolu görünse bile modal açılır */
+          if (cell.querySelector('.lesson-chip') && cellFreeMinutes(day, hour) < 30) return;
           if (planUI.mode === 'class') openManualLesson(day, hour, entity);
-          else if (planUI.mode === 'teacher') openManualLesson(day, hour, null, entity);
+          else openManualLesson(day, hour, null, entity);
         });
       });
 
@@ -1817,7 +1889,7 @@
   const reportUI = { type: 'class', entity: { class: null, teacher: null, room: null }, range: { from: '', to: '' } };
   /* Raporlar · toplu gönderim seçimi (öğretmen id'leri + "ad|ders" anahtarları) */
   const sendUI = { teachers: new Set(), oto: new Set() };
-  const foldUI = { birebir: false, send: true };
+  const foldUI = { birebir: false, send: false };
 
   const REPORT_TYPES = [
     { id: 'sheet', name: 'Çarşaf Ders Programı', sub: 'Tüm öğretmenler · gün × saat', ic: 'table' },
@@ -2486,16 +2558,24 @@
   }
   N.multiSendCard = multiSendCard;
 
-  /* Toplu gönderim kartının ortak bağlayıcısı: sol panelde (sidebar) kullanılır */
+  /* Toplu gönderim kartının ortak bağlayıcısı: sidebar başlığı ve yüzen pencere kullanır */
   N.bindSendCard = function (root) {
     if (!root || !root.querySelector('[data-send-many]')) return;
-    const redraw = () => N.app.refreshChrome();
+    const redraw = () => {
+      N.app.refreshChrome();
+      if (sendPop && sendPop.open) sendPopRender();
+    };
     const syncSend = () => {
       const n = sendUI.teachers.size + sendUI.oto.size;
       const pill = root.querySelector('[data-send-count]');
       if (pill) {
         pill.textContent = n + ' / ' + (pill.dataset.total || '') + ' seçili';
         pill.classList.toggle('on', n > 0);
+      }
+      const popPill = document.querySelector('[data-send-pop-count]');
+      if (popPill) {
+        popPill.textContent = n + ' seçili';
+        popPill.classList.toggle('on', n > 0);
       }
       const sb = root.querySelector('[data-send-many]');
       if (sb) sb.disabled = !n;
@@ -2553,8 +2633,7 @@
     });
 
     const sendMany = root.querySelector('[data-send-many]');
-    if (sendMany) sendMany.addEventListener('click', async () => {
-      if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
+    if (sendMany) sendMany.addEventListener('click', async () => {      if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
       const jobs = [];
       (store.state.teachers || []).forEach((t) => { if (sendUI.teachers.has(t.id)) jobs.push({ kind: 'teacher', t }); });
       ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => { if (sendUI.oto.has(p.name + '|' + p.lesson)) jobs.push({ kind: 'oto', p }); });
@@ -2577,6 +2656,55 @@
       sendMany.disabled = false;
       ui.toast('Toplu gönderim bitti', `${ok} gönderildi${skip ? ` · ${skip} atlandı (telefon yok)` : ''}`, skip ? 'warn' : 'success', 6000);
     });
+  };
+
+  /* --- Toplu Gönderim · bağımsız yüzen pencere ---
+     Sidebar'da yalnızca başlık kalır; tıklayınca kart ayrı bir panel (pencere) olarak açılır. */
+  const sendPop = { el: null, open: false };
+  function sendPopRender() {
+    if (!sendPop.el) {
+      sendPop.el = document.createElement('div');
+      sendPop.el.id = 'sendPop';
+      document.body.appendChild(sendPop.el);
+    }
+    sendPop.el.innerHTML = sendPop.open
+      ? `<div class="send-pop" role="dialog" aria-label="Toplu Gönderim">
+           <div class="send-pop-bar">
+             <span class="send-pop-title">${icon('whatsapp')} Toplu Gönderim</span>
+             <span class="send-count ${sendUI.teachers.size + sendUI.oto.size ? 'on' : ''}" data-send-pop-count>${sendUI.teachers.size + sendUI.oto.size} seçili</span>
+             <button class="send-pop-close" data-send-pop-close title="Kapat">${icon('x')}</button>
+           </div>
+           <div class="send-pop-body">${multiSendCard()}</div>
+         </div>`
+      : '';
+    if (!sendPop.open) return;
+    const closeBtn = sendPop.el.querySelector('[data-send-pop-close]');
+    if (closeBtn) closeBtn.addEventListener('click', () => N.sendPop.close());
+    N.bindSendCard(sendPop.el);
+    /* Dışarı tıklayınca kapansın */
+    setTimeout(() => {
+      if (sendPop.away) document.removeEventListener('mousedown', sendPop.away);
+      sendPop.away = (e) => {
+        if (!sendPop.open || !sendPop.el) return;
+        if (sendPop.el.contains(e.target)) return;
+        if (e.target.closest && e.target.closest('[data-send-pop-toggle]')) return;
+        N.sendPop.close();
+      };
+      document.addEventListener('mousedown', sendPop.away);
+    }, 0);
+  }
+  N.sendPop = {
+    isOpen: () => sendPop.open,
+    toggle() { sendPop.open = !sendPop.open; sendPopRender(); N.app.refreshChrome(); },
+    open() { if (!sendPop.open) { sendPop.open = true; sendPopRender(); N.app.refreshChrome(); } },
+    close() {
+      if (!sendPop.open) return;
+      sendPop.open = false;
+      if (sendPop.away) { document.removeEventListener('mousedown', sendPop.away); sendPop.away = null; }
+      sendPopRender();
+      N.app.refreshChrome();
+    },
+    count: () => sendUI.teachers.size + sendUI.oto.size
   };
 
   N.views.reports = {
@@ -2706,6 +2834,80 @@
   ];
   const settingsUI = { tab: 'genel' };
   const monthUI = { from: '', to: '' };
+
+  /* ---------- Toplu Atama (profesyonel): Kaynak → Hedef ---------- */
+  const BULK_OPS = [
+    { id: 'student-class', ic: 'user', label: 'Öğrenci → Sınıf', src: 'students', srcLabel: 'Öğrenciler', tgt: 'classes', tgtLabel: 'Hedef Sınıf' },
+    { id: 'class-room', ic: 'door', label: 'Sınıf → Derslik', src: 'classes', srcLabel: 'Sınıflar', tgt: 'rooms', tgtLabel: 'Hedef Derslik' },
+    { id: 'lesson-teacher', ic: 'book', label: 'Derse Öğretmen Ata', src: 'lessons', srcLabel: 'Dersler', tgt: 'teachers', tgtLabel: 'Hedef Öğretmen', ctx: 'class', ctxLabel: 'Sınıf' },
+    { id: 'student-teacher', ic: 'link', label: 'Öğrenci → Öğretmen (Birebir)', src: 'students', srcLabel: 'Öğrenciler', tgt: 'teachers', tgtLabel: 'Hedef Öğretmen', ctx: 'lesson', ctxLabel: 'Ders' }
+  ];
+  const bulkUI = { op: 'student-class', target: '', ctx: '', q: '', sel: [] };
+
+  function bulkOp() { return BULK_OPS.find((o) => o.id === bulkUI.op) || BULK_OPS[0]; }
+
+  function bulkList(op) {
+    const s = store.state;
+    const arr = s[op.src] || [];
+    return arr.map((x) => {
+      let sub = '';
+      if (op.src === 'students') { const c = store.klass(x.classId); sub = c ? c.name : 'sınıfsız'; if (x.number) sub += ` · No ${x.number}`; }
+      else if (op.src === 'classes') sub = x.level || 'seviye yok';
+      else if (op.src === 'lessons') sub = `${x.weeklyHours || 1} saat/hafta`;
+      return { id: x.id, name: x.name, sub };
+    });
+  }
+
+  function bulkVisible(op) {
+    const q = (bulkUI.q || '').toLocaleLowerCase('tr').trim();
+    const all = bulkList(op);
+    if (!q) return all;
+    return all.filter((i) => i.name.toLocaleLowerCase('tr').includes(q) || (i.sub || '').toLocaleLowerCase('tr').includes(q));
+  }
+
+  function bulkCard() {
+    const s = store.state;
+    const op = bulkOp();
+    const targets = s[op.tgt] || [];
+    if (!targets.some((t) => t.id === bulkUI.target)) bulkUI.target = targets[0] ? targets[0].id : '';
+    const ctxList = op.ctx === 'class' ? (s.classes || []) : op.ctx === 'lesson' ? (s.lessons || []) : [];
+    if (op.ctx && !ctxList.some((c) => c.id === bulkUI.ctx)) bulkUI.ctx = ctxList[0] ? ctxList[0].id : '';
+    const items = bulkVisible(op);
+    const nSel = bulkUI.sel.length;
+    const allOn = items.length > 0 && items.every((i) => bulkUI.sel.includes(i.id));
+
+    return `
+      <div class="panel-head"><div class="panel-title">${icon('layers')} Toplu Atama</div></div>
+      <div class="setting-info" style="margin-bottom:10px"><b>Kaynak → Hedef</b><small>İşlemi seçin · kayıtları işaretleyin · hedefi seçin · uygulayın.</small></div>
+
+      <div class="bulk-ops">${BULK_OPS.map((o) => `<button type="button" class="bulk-op ${o.id === bulkUI.op ? 'active' : ''}" data-bulk-op="${o.id}">${icon(o.ic)}<span>${esc(o.label)}</span></button>`).join('')}</div>
+
+      ${op.ctx ? `<div class="field" style="margin:0"><label>${op.ctxLabel}</label>
+        <select class="select" data-bulk-ctx>${ctxList.map((c) => `<option value="${c.id}" ${c.id === bulkUI.ctx ? 'selected' : ''}>${esc(c.name)}</option>`).join('') || '<option value="">Kayıt yok</option>'}</select></div>` : ''}
+
+      <div class="field" style="margin:0"><label>${op.tgtLabel}</label>
+        <select class="select" data-bulk-target>${targets.map((t) => `<option value="${t.id}" ${t.id === bulkUI.target ? 'selected' : ''}>${esc(t.name)}</option>`).join('') || '<option value="">Kayıt yok</option>'}</select></div>
+
+      <div class="bulk-src">
+        <div class="bulk-src-head">
+          <input class="input" data-bulk-q placeholder="${esc(op.srcLabel)} içinde ara…" value="${esc(bulkUI.q)}" />
+          <span class="bulk-count" data-bulk-count>${nSel}/${(s[op.src] || []).length}</span>
+        </div>
+        <div class="bulk-tools">
+          <button type="button" class="bulk-tool ${allOn ? 'on' : ''}" data-bulk-all>${icon('check')} Tümünü seç</button>
+          <button type="button" class="bulk-tool" data-bulk-none>${icon('x')} Temizle</button>
+        </div>
+        <div class="bulk-items" data-bulk-items>
+          ${items.map((i) => `<label class="bulk-item ${bulkUI.sel.includes(i.id) ? 'on' : ''}">
+            <input type="checkbox" data-bulk-item="${i.id}" ${bulkUI.sel.includes(i.id) ? 'checked' : ''} />
+            <span class="bulk-item-txt"><b>${esc(i.name)}</b><small>${esc(i.sub)}</small></span>
+          </label>`).join('') || `<div class="bulk-empty">Eşleşen kayıt yok.</div>`}
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" data-bulk-run ${nSel ? '' : 'disabled'}>${icon('check')} <span data-bulk-run-label>${nSel ? `${nSel} kayda uygula` : 'Kayıt seçin'}</span></button>`;
+  }
+
   const SETTING_TABS = [
     { id: 'genel', name: 'Genel', ic: 'cap' },
     { id: 'zaman', name: 'Zaman', ic: 'clock' },
@@ -2968,30 +3170,7 @@
           </div>
 
           <div class="card panel" data-stab="islemler">
-            <div class="panel-head"><div class="panel-title">${icon('layers')} Toplu Değişiklikler</div></div>
-            <div class="setting-info" style="margin-bottom:12px"><b>Tek tuşla toplu güncelleme</b><small>Seçtiğiniz değer ilgili tüm kayıtlara uygulanır.</small></div>
-            <div class="bulk-list">
-              <div class="bulk-row">
-                <span class="bulk-name">${icon('user')} Öğrenciler</span>
-                <select class="select" data-bulk-students>${(s.classes || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('') || '<option value="">Sınıf yok</option>'}</select>
-                <button class="btn btn-ghost btn-sm" data-bulk-students-apply>Sınıf Ata</button>
-              </div>
-              <div class="bulk-row">
-                <span class="bulk-name">${icon('door')} Derslikler</span>
-                <input class="input" type="number" min="0" max="999" data-bulk-room-cap value="${Number((s.rooms[0] || {}).capacity) || 24}" />
-                <button class="btn btn-ghost btn-sm" data-bulk-room-apply>Kapasite Uygula</button>
-              </div>
-              <div class="bulk-row">
-                <span class="bulk-name">${icon('cap')} Sınıflar</span>
-                <input class="input" type="number" min="0" max="20" data-bulk-class-max value="${Number((s.classes[0] || {}).dailyMax) || 8}" />
-                <button class="btn btn-ghost btn-sm" data-bulk-class-apply>Günlük Sınır Uygula</button>
-              </div>
-              <div class="bulk-row">
-                <span class="bulk-name">${icon('users')} Öğretmenler</span>
-                <input class="input" type="number" min="0" max="60" data-bulk-teacher-max value="${Number((s.teachers[0] || {}).maxHours) || 30}" />
-                <button class="btn btn-ghost btn-sm" data-bulk-teacher-apply>Haftalık Sınır Uygula</button>
-              </div>
-            </div>
+            ${bulkCard()}
           </div>
 
           <div class="card panel" data-stab="islemler">
@@ -3186,6 +3365,134 @@
         ui.toast('Öğretmenler güncellendi', `${n} öğretmen · haftalık sınır ${mx}`, 'success');
       });
       if (bulkInp) bulkInp.addEventListener('change', bulkApply);
+
+      /* ---- Toplu Atama: kaynak seç → hedef seç → uygula ---- */
+      const bulkSync = () => {
+        const op = bulkOp();
+        const total = (store.state[op.src] || []).length;
+        const n = bulkUI.sel.length;
+        const cnt = root.querySelector('[data-bulk-count]');
+        if (cnt) cnt.textContent = `${n}/${total}`;
+        const run = root.querySelector('[data-bulk-run]');
+        if (run) {
+          run.disabled = !n;
+          const lbl = run.querySelector('[data-bulk-run-label]');
+          if (lbl) lbl.textContent = n ? `${n} kayda uygula` : 'Kayıt seçin';
+        }
+      };
+      const bulkRender = () => N.app.renderCurrent();
+
+      root.querySelectorAll('[data-bulk-op]').forEach((b) => b.addEventListener('click', () => {
+        if (bulkUI.op === b.dataset.bulkOp) return;
+        bulkUI.op = b.dataset.bulkOp;
+        bulkUI.sel = [];
+        bulkUI.q = '';
+        bulkUI.target = '';
+        bulkUI.ctx = '';
+        bulkRender();
+      }));
+      const bulkTgt = root.querySelector('[data-bulk-target]');
+      if (bulkTgt) bulkTgt.addEventListener('change', () => { bulkUI.target = bulkTgt.value; });
+      const bulkCtx = root.querySelector('[data-bulk-ctx]');
+      if (bulkCtx) bulkCtx.addEventListener('change', () => { bulkUI.ctx = bulkCtx.value; });
+
+      const bulkQ = root.querySelector('[data-bulk-q]');
+      if (bulkQ) bulkQ.addEventListener('input', () => {
+        bulkUI.q = bulkQ.value;
+        const box = root.querySelector('[data-bulk-items]');
+        if (!box) return;
+        const q = bulkUI.q.toLocaleLowerCase('tr').trim();
+        const op = bulkOp();
+        const infos = bulkList(op);
+        let shown = 0;
+        box.querySelectorAll('.bulk-item').forEach((el) => {
+          const cb = el.querySelector('[data-bulk-item]');
+          const info = cb ? infos.find((i) => i.id === cb.dataset.bulkItem) : null;
+          const hit = !q || (info && (info.name.toLocaleLowerCase('tr').includes(q) || (info.sub || '').toLocaleLowerCase('tr').includes(q)));
+          el.style.display = hit ? '' : 'none';
+          if (hit) shown++;
+        });
+        let empty = box.querySelector('.bulk-empty');
+        if (!shown) {
+          if (!empty) { empty = document.createElement('div'); empty.className = 'bulk-empty'; empty.textContent = 'Eşleşen kayıt yok.'; box.appendChild(empty); }
+        } else if (empty) empty.remove();
+      });
+
+      const bulkSelToggle = (id, on) => {
+        const i = bulkUI.sel.indexOf(id);
+        if (on && i < 0) bulkUI.sel.push(id);
+        if (!on && i >= 0) bulkUI.sel.splice(i, 1);
+        bulkSync();
+      };
+      root.querySelectorAll('[data-bulk-item]').forEach((cb) => cb.addEventListener('change', () => {
+        bulkSelToggle(cb.dataset.bulkItem, cb.checked);
+        const lab = cb.closest('.bulk-item');
+        if (lab) lab.classList.toggle('on', cb.checked);
+      }));
+      const bulkAll = root.querySelector('[data-bulk-all]');
+      if (bulkAll) bulkAll.addEventListener('click', () => {
+        const ids = bulkVisible(bulkOp()).map((i) => i.id);
+        const allOn = ids.length > 0 && ids.every((id) => bulkUI.sel.includes(id));
+        bulkUI.sel = allOn ? bulkUI.sel.filter((id) => !ids.includes(id)) : Array.from(new Set(bulkUI.sel.concat(ids)));
+        root.querySelectorAll('[data-bulk-item]').forEach((cb) => {
+          cb.checked = bulkUI.sel.includes(cb.dataset.bulkItem);
+          const lab = cb.closest('.bulk-item'); if (lab) lab.classList.toggle('on', cb.checked);
+        });
+        bulkAll.classList.toggle('on', !allOn);
+        bulkSync();
+      });
+      const bulkNone = root.querySelector('[data-bulk-none]');
+      if (bulkNone) bulkNone.addEventListener('click', () => {
+        bulkUI.sel = [];
+        root.querySelectorAll('[data-bulk-item]').forEach((cb) => {
+          cb.checked = false;
+          const lab = cb.closest('.bulk-item'); if (lab) lab.classList.remove('on');
+        });
+        const ba = root.querySelector('[data-bulk-all]'); if (ba) ba.classList.remove('on');
+        bulkSync();
+      });
+
+      const bulkRunBtn = root.querySelector('[data-bulk-run]');
+      if (bulkRunBtn) bulkRunBtn.addEventListener('click', () => {
+        const op = bulkOp();
+        const ids = bulkUI.sel.slice();
+        if (!ids.length) return ui.toast('Kayıt seçin', 'Listeden en az bir kayıt işaretleyin.', 'warn');
+        if (!bulkUI.target) return ui.toast('Hedef seçin', '', 'warn');
+        if (op.ctx && !bulkUI.ctx) return ui.toast(op.ctxLabel + ' seçin', '', 'warn');
+        const tgt = (store.state[op.tgt] || []).find((x) => x.id === bulkUI.target);
+        const tgtName = tgt ? tgt.name : '';
+        let n = 0;
+        store.mutate((st) => {
+          if (op.id === 'student-class') {
+            ids.forEach((id) => { const x = (st.students || []).find((y) => y.id === id); if (x && x.classId !== bulkUI.target) { x.classId = bulkUI.target; n++; } });
+            store.log(`Toplu atama: ${n} öğrenci → ${tgtName}`, 'users');
+          } else if (op.id === 'class-room') {
+            ids.forEach((id) => { const x = (st.classes || []).find((y) => y.id === id); if (x) { x.roomId = bulkUI.target; n++; } });
+            store.log(`Toplu atama: ${n} sınıf → derslik ${tgtName}`, 'door');
+          } else if (op.id === 'lesson-teacher') {
+            const cls = (st.classes || []).find((c) => c.id === bulkUI.ctx);
+            ids.forEach((lid) => {
+              const a = (st.assignments || []).find((x) => x.lessonId === lid && (x.classIds || []).length === 1 && x.classIds[0] === bulkUI.ctx);
+              if (a) { a.teacherId = bulkUI.target; n++; } else {
+                const les = (st.lessons || []).find((l) => l.id === lid);
+                st.assignments.push({ id: uid('asg'), classIds: [bulkUI.ctx], lessonId: lid, teacherId: bulkUI.target, roomId: (cls && cls.roomId) || '', weeklyHours: (les && les.weeklyHours) || 1 });
+                n++;
+              }
+            });
+            store.log(`Toplu atama: ${n} ders → ${tgtName} (${cls ? cls.name : ''})`, 'cap');
+          } else if (op.id === 'student-teacher') {
+            const lesId = bulkUI.ctx;
+            ids.forEach((sid) => {
+              const e = (st.oneToOne || []).find((x) => x.studentId === sid && x.lessonId === lesId);
+              if (e) { e.teacherId = bulkUI.target; n++; } else { st.oneToOne.push({ id: uid('oto'), studentId: sid, lessonId: lesId, teacherId: bulkUI.target, hours: 1, note: 'Toplu atama' }); n++; }
+            });
+            store.log(`Toplu atama: ${n} öğrenci → öğretmen ${tgtName}`, 'link');
+          }
+        });
+        bulkUI.sel = [];
+        bulkRender();
+        ui.toast('Toplu atama uygulandı', `${n} kayıt → ${tgtName}`, 'success');
+      });
 
       /* Aylık ders toplamı: tarih aralığı */
       const mFrom = root.querySelector('[data-month-from]');

@@ -213,12 +213,12 @@ function createWindow() {
             if (emptyCell) {
               emptyCell.click();
               await wait(120);
-              out.manualModal = !!(document.querySelector('.modal [name="lesson"]') && document.querySelector('.modal [name="teacher"]'));
+              out.manualModal = !!(document.querySelector('.modal [data-tpl]') && document.querySelector('.modal [name="note"]'));
               const mc = document.querySelector('.modal [data-close]');
               if (mc) mc.click();
               await wait(60);
             }
-            const armBtn = document.querySelector('.lux-lesson:not(.done), .arm-item:not(.done), .palette-item:not(.done)');
+            const armBtn = document.querySelector('.lp-table tr[data-assign]:not(.full), .lux-lesson:not(.done), .arm-item:not(.done), .palette-item:not(.done)');
             if (armBtn) {
               armBtn.click();
               await wait(80);
@@ -230,7 +230,7 @@ function createWindow() {
                 await wait(70);
                 if (N.store.state.placements.length > before) { out.quickDrag = true; break; }
               }
-            } else if (document.querySelectorAll('.lux-lesson, .arm-item, .palette-item').length > 0) {
+            } else if (document.querySelectorAll('.lp-table tr[data-assign], .lux-lesson, .arm-item, .palette-item').length > 0) {
               out.quickDrag = true;
             }
             const lockBtn = document.querySelector('[data-lock]');
