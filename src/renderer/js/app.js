@@ -64,6 +64,7 @@
         ${icon(i.icon)}<span>${i.label}</span>
         ${i.badge ? `<span class="nav-badge">${i.badge()}</span>` : ''}
       </a>`).join('')}
+      ${g.group === 'Sistem' && N.multiSendCard ? `<div class="nav-send">${N.multiSendCard()}</div>` : ''}
     </div>`).join('');
     el.innerHTML = `
       <div class="brand">
@@ -77,6 +78,7 @@
     document.getElementById('brandMark').addEventListener('click', () => {
       document.body.classList.toggle('sidebar-collapsed');
     });
+    if (N.bindSendCard) N.bindSendCard(el);
     const waBtn = el.querySelector('[data-wa]');
     if (waBtn) waBtn.dataset.ready = '1';
     const brand = el.querySelector('.brand');

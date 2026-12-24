@@ -2410,6 +2410,93 @@
       </div>
     </div>`;
   }
+  N.multiSendCard = multiSendCard;
+
+  /* Toplu gönderim kartının ortak bağlayıcısı: sol panelde (sidebar) kullanılır */
+  N.bindSendCard = function (root) {
+    if (!root || !root.querySelector('[data-send-many]')) return;
+    const redraw = () => N.app.refreshChrome();
+    const syncSend = () => {
+      const n = sendUI.teachers.size + sendUI.oto.size;
+      const pill = root.querySelector('[data-send-count]');
+      if (pill) {
+        pill.textContent = n + ' / ' + (pill.dataset.total || '') + ' seçili';
+        pill.classList.toggle('on', n > 0);
+      }
+      const sb = root.querySelector('[data-send-many]');
+      if (sb) sb.disabled = !n;
+    };
+    root.querySelectorAll('[data-fold="send"]').forEach((b) => b.addEventListener('click', () => {
+      foldUI.send = !foldUI.send;
+      redraw();
+    }));
+    root.querySelectorAll('[data-send-t]').forEach((b) => b.addEventListener('click', () => {
+      const id = b.dataset.sendT;
+      if (sendUI.teachers.has(id)) sendUI.teachers.delete(id); else sendUI.teachers.add(id);
+      b.classList.toggle('active');
+      syncSend();
+    }));
+    root.querySelectorAll('[data-send-o]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.sendO;
+      if (sendUI.oto.has(k)) sendUI.oto.delete(k); else sendUI.oto.add(k);
+      b.classList.toggle('active');
+      syncSend();
+    }));
+    root.querySelectorAll('[data-send-all]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.sendAll === 'teachers') (store.state.teachers || []).forEach((t) => sendUI.teachers.add(t.id));
+      else ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => sendUI.oto.add(p.name + '|' + p.lesson));
+      redraw();
+    }));
+    root.querySelectorAll('[data-send-none]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.sendNone === 'teachers') sendUI.teachers.clear(); else sendUI.oto.clear();
+      redraw();
+    }));
+    /* Müdür: tüm öğretmen programlarını tek tıkla gönder */
+    const principalBtn = root.querySelector('[data-send-principal]');
+    if (principalBtn) principalBtn.addEventListener('click', async () => {
+      const st = store.state;
+      const phone = st.settings.principalPhone || '';
+      if (!phone) return ui.toast('Müdür telefonu yok', 'Ayarlar → Kurum Bilgileri bölümünden ekleyin', 'warn');
+      if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
+      const teachers = st.teachers || [];
+      if (!teachers.length) return ui.toast('Öğretmen yok', '', 'warn');
+      const ok = await ui.confirm({ title: 'Müdüre gönderilsin mi?', html: `<b>${teachers.length}</b> öğretmenin ders programı tek PDF olarak <b>${esc(st.settings.principalName || 'Müdür')}</b> (${esc(phone)}) numarasına gönderilecek.` });
+      if (!ok) return;
+      principalBtn.disabled = true;
+      try {
+        const html = teachers.map((t) => paperSchedule('teacher', t)).join('');
+        await sendPdfTo(phone, html, 'tum-ogretmen-programlari.pdf', 'Tüm öğretmen ders programları');
+      } finally {
+        principalBtn.disabled = false;
+      }
+    });
+
+    const sendMany = root.querySelector('[data-send-many]');
+    if (sendMany) sendMany.addEventListener('click', async () => {
+      if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
+      const jobs = [];
+      (store.state.teachers || []).forEach((t) => { if (sendUI.teachers.has(t.id)) jobs.push({ kind: 'teacher', t }); });
+      ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => { if (sendUI.oto.has(p.name + '|' + p.lesson)) jobs.push({ kind: 'oto', p }); });
+      if (!jobs.length) return;
+      sendMany.disabled = true;
+      let ok = 0, skip = 0;
+      for (let i = 0; i < jobs.length; i++) {
+        const j = jobs[i];
+        ui.toast('Gönderiliyor…', `${i + 1} / ${jobs.length}`, 'info', 2000);
+        if (j.kind === 'teacher') {
+          if (!j.t.phone) { skip++; continue; }
+          await sendPdfTo(j.t.phone, paperSchedule('teacher', j.t), `ogretmen-${normTr(j.t.name)}.pdf`, `${j.t.name} ders programı`);
+        } else {
+          const std = N.util.matchName(j.p.name, store.state.students);
+          if (!std || !std.phone) { skip++; continue; }
+          await sendPdfTo(std.phone, N.oto.cards(j.p.name, j.p.lesson), `birebir-${normTr(j.p.name).slice(0, 24)}-${normTr(j.p.lesson)}.pdf`, `${j.p.name} · ${j.p.lesson} birebir kartı`);
+        }
+        ok++;
+      }
+      sendMany.disabled = false;
+      ui.toast('Toplu gönderim bitti', `${ok} gönderildi${skip ? ` · ${skip} atlandı (telefon yok)` : ''}`, skip ? 'warn' : 'success', 6000);
+    });
+  };
 
   N.views.reports = {
     render() {
@@ -2429,16 +2516,8 @@
 
       const selectable = ['class', 'teacher', 'room'].includes(reportUI.type);
       return `<section class="view" data-view="reports">
-        ${head('Raporlar', 'El programları, çarşaf listeler ve özet çıktıları', `<button class="btn btn-primary" data-print>${icon('printer')} Yazdır</button>`, 'Sistem')}
-        <div class="rep-section"><span class="rep-eyebrow">Rapor Türü</span><span class="rep-line"></span><span class="rep-count">${REPORT_TYPES.length} çıktı</span></div>
-        <div class="report-types report-types-top">${types}</div>
-        <div class="reports-body">
-          <aside class="reports-side">
-            <div class="rep-section" style="margin-top:0"><span class="rep-eyebrow">Gönderim Merkezi</span><span class="rep-line"></span></div>
-            ${multiSendCard()}
-          </aside>
-          <div class="reports-main">
-            <div class="rep-section" style="margin-top:0"><span class="rep-eyebrow">Önizleme</span><span class="rep-line"></span><span class="rep-count">A4 · yazdırmaya hazır</span></div>
+        <div class="report-types report-types-row">${types}</div>
+        <div class="rep-section"><span class="rep-eyebrow">Önizleme</span><span class="rep-line"></span><span class="rep-count">A4 · yazdırmaya hazır</span><button class="btn btn-primary btn-sm" data-print>${icon('printer')} Yazdır</button></div>
             <div class="paper-wrap">
             ${selectable ? `<div class="paper-toolbar">
               <span class="pill"><span class="dot"></span>${reportUI.type === 'class' ? 'Sınıf' : reportUI.type === 'teacher' ? 'Öğretmen' : 'Derslik'}</span>
@@ -2454,8 +2533,6 @@
             </div>` : ''}
             <div data-paper>${paper}</div>
             </div>
-          </div>
-        </div>
       </section>`;
     },
     bind(root) {
@@ -2512,82 +2589,7 @@
           b.disabled = false;
         }
       }));
-      /* Toplu gönderim: çoklu seçim + tek tıkla gönder */
-      const syncSend = () => {
-        const n = sendUI.teachers.size + sendUI.oto.size;
-        const pill = root.querySelector('[data-send-count]');
-        if (pill) {
-          pill.textContent = n + ' / ' + (pill.dataset.total || '') + ' seçili';
-          pill.classList.toggle('on', n > 0);
-        }
-        const sb = root.querySelector('[data-send-many]');
-        if (sb) sb.disabled = !n;
-      };
-      root.querySelectorAll('[data-send-t]').forEach((b) => b.addEventListener('click', () => {
-        const id = b.dataset.sendT;
-        if (sendUI.teachers.has(id)) sendUI.teachers.delete(id); else sendUI.teachers.add(id);
-        b.classList.toggle('active');
-        syncSend();
-      }));
-      root.querySelectorAll('[data-send-o]').forEach((b) => b.addEventListener('click', () => {
-        const k = b.dataset.sendO;
-        if (sendUI.oto.has(k)) sendUI.oto.delete(k); else sendUI.oto.add(k);
-        b.classList.toggle('active');
-        syncSend();
-      }));
-      root.querySelectorAll('[data-send-all]').forEach((b) => b.addEventListener('click', () => {
-        if (b.dataset.sendAll === 'teachers') (store.state.teachers || []).forEach((t) => sendUI.teachers.add(t.id));
-        else ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => sendUI.oto.add(p.name + '|' + p.lesson));
-        N.app.renderCurrent();
-      }));
-      root.querySelectorAll('[data-send-none]').forEach((b) => b.addEventListener('click', () => {
-        if (b.dataset.sendNone === 'teachers') sendUI.teachers.clear(); else sendUI.oto.clear();
-        N.app.renderCurrent();
-      }));
-      /* Müdür: tüm öğretmen programlarını tek tıkla gönder */
-      const principalBtn = root.querySelector('[data-send-principal]');
-      if (principalBtn) principalBtn.addEventListener('click', async () => {
-        const st = store.state;
-        const phone = st.settings.principalPhone || '';
-        if (!phone) return ui.toast('Müdür telefonu yok', 'Ayarlar → Kurum Bilgileri bölümünden ekleyin', 'warn');
-        if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
-        const teachers = st.teachers || [];
-        if (!teachers.length) return ui.toast('Öğretmen yok', '', 'warn');
-        const ok = await ui.confirm({ title: 'Müdüre gönderilsin mi?', html: `<b>${teachers.length}</b> öğretmenin ders programı tek PDF olarak <b>${esc(st.settings.principalName || 'Müdür')}</b> (${esc(phone)}) numarasına gönderilecek.` });
-        if (!ok) return;
-        principalBtn.disabled = true;
-        try {
-          const html = teachers.map((t) => paperSchedule('teacher', t)).join('');
-          await sendPdfTo(phone, html, 'tum-ogretmen-programlari.pdf', 'Tüm öğretmen ders programları');
-        } finally {
-          principalBtn.disabled = false;
-        }
-      });
-
-      const sendMany = root.querySelector('[data-send-many]');      if (sendMany) sendMany.addEventListener('click', async () => {
-        if (!N.wa || !N.wa.sendTo) return ui.toast('WhatsApp yalnızca masaüstü uygulamada', '', 'warn');
-        const jobs = [];
-        (store.state.teachers || []).forEach((t) => { if (sendUI.teachers.has(t.id)) jobs.push({ kind: 'teacher', t }); });
-        ((N.oto && N.oto.pairs) ? N.oto.pairs() : []).forEach((p) => { if (sendUI.oto.has(p.name + '|' + p.lesson)) jobs.push({ kind: 'oto', p }); });
-        if (!jobs.length) return;
-        sendMany.disabled = true;
-        let ok = 0, skip = 0;
-        for (let i = 0; i < jobs.length; i++) {
-          const j = jobs[i];
-          ui.toast('Gönderiliyor…', `${i + 1} / ${jobs.length}`, 'info', 2000);
-          if (j.kind === 'teacher') {
-            if (!j.t.phone) { skip++; continue; }
-            await sendPdfTo(j.t.phone, paperSchedule('teacher', j.t), `ogretmen-${normTr(j.t.name)}.pdf`, `${j.t.name} ders programı`);
-          } else {
-            const std = N.util.matchName(j.p.name, store.state.students);
-            if (!std || !std.phone) { skip++; continue; }
-            await sendPdfTo(std.phone, N.oto.cards(j.p.name, j.p.lesson), `birebir-${normTr(j.p.name).slice(0, 24)}-${normTr(j.p.lesson)}.pdf`, `${j.p.name} · ${j.p.lesson} birebir kartı`);
-          }
-          ok++;
-        }
-        sendMany.disabled = false;
-        ui.toast('Toplu gönderim bitti', `${ok} gönderildi${skip ? ` · ${skip} atlandı (telefon yok)` : ''}`, skip ? 'warn' : 'success', 6000);
-      });
+      /* Toplu gönderim kartı artık sol panelde (sidebar) — N.bindSendCard bağlar */
 
       root.querySelector('[data-print]').addEventListener('click', () => {
         const paper = root.querySelector('.paper');
