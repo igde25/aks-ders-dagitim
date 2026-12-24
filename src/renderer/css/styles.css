@@ -3238,3 +3238,84 @@ body.sidebar-collapsed .nav-send { display: none; }
 @media (max-width: 640px) {
   .report-types-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- Manuel ders modalı: hazır şablonlar + öğrenci denetimi ---------- */
+.mt-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+.mt-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 27px; padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(127, 127, 127, 0.07);
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 11px; font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s var(--ease);
+}
+.mt-chip:hover { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); transform: translateY(-1px); }
+.mt-chip.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent));
+  color: var(--text);
+  box-shadow: 0 6px 16px -12px var(--accent);
+}
+.form-note.ok { color: color-mix(in srgb, var(--accent) 75%, var(--text)); }
+.form-note.warn { color: #fbbf24; }
+.form-note.danger { color: #fb7185; font-weight: 600; }
+.form-note svg { width: 12px; height: 12px; vertical-align: -2px; }
+
+/* ---------- Ders Havuzu: sınıfların dersleri (yazılan / kalan) ---------- */
+.lux-lv-class {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(127, 127, 127, 0.05);
+}
+.lux-lv-class + .lux-lv-class { margin-top: 6px; }
+.lux-lv-class.active {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent);
+}
+.lux-lv-class b { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; }
+.lux-lv-class b svg { width: 13px; height: 13px; color: var(--accent); }
+.lux-lv-sum {
+  margin-left: auto;
+  font-size: 10px; font-weight: 700;
+  padding: 2px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
+.lux-lv-list { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; }
+.lux-lv {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10px; font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(127, 127, 127, 0.08);
+  color: var(--muted);
+}
+.lux-lv i { font-style: normal; font-size: 9px; opacity: 0.75; }
+.lux-lv em {
+  font-style: normal; font-size: 9px; font-weight: 800;
+  color: #fbbf24;
+}
+.lux-lv.full { border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--text); }
+
+/* ---------- Sol panel gönderim kartı: başlık sabit, tıklayınca açılır ---------- */
+.nav-send .send-head { cursor: pointer; user-select: none; }
+.nav-send .send-head::after {
+  content: "";
+  width: 7px; height: 7px;
+  border-right: 1.6px solid var(--faint);
+  border-bottom: 1.6px solid var(--faint);
+  transform: rotate(45deg);
+  transition: transform 0.2s var(--ease);
+  margin-left: auto;
+  flex: none;
+}
+.nav-send .send-card:not(.folded) .send-head::after { transform: rotate(-135deg); }
+.nav-send .send-card.folded .send-head { margin-bottom: 0; }
+.nav-send .send-card.folded .send-head-actions { display: none; }

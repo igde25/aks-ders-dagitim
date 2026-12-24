@@ -292,8 +292,16 @@
           <input class="input" name="class" list="manualClasses" value="${esc(initialClass ? initialClass.name : '')}" placeholder="Sınıf adı yazın ya da listeden seçin" autocomplete="off" />
           <datalist id="manualClasses">${s.classes.map((c) => `<option value="${esc(c.name)}"></option>`).join('')}</datalist>
         </div>`}
+        <div class="field span-2"><label>Öğrenci <span class="faint">(opsiyonel · çakışma denetlenir)</span></label>
+          <input class="input" name="student" list="manualStudents" value="" placeholder="Öğrenci adı yazın — sınıfındaki çakışma kontrol edilir" autocomplete="off" />
+          <datalist id="manualStudents">${(s.students || []).map((st) => `<option value="${esc(st.name)}"></option>`).join('')}</datalist>
+          <div class="form-note" data-student-note>Öğrenci seçilince sınıfı otomatik doldurulur ve o saatte sınıfın dolu olup olmadığı kontrol edilir.</div>
+        </div>
         <div class="field span-2"><label>Ders</label>
-          <input class="input" name="lesson" list="manualLessons" value="${esc(qLes ? qLes.name : '')}" placeholder="Ders adı yazın ya da listeden seçin" autocomplete="off" />
+          <div class="mt-templates">
+            ${['Birebir', 'Soru Çözümü', 'Etüt', 'Deneme', 'Görüşme'].map((t) => `<button type="button" class="mt-chip" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}
+          </div>
+          <input class="input" name="lesson" list="manualLessons" value="${esc(qLes ? qLes.name : '')}" placeholder="Şablon seçin ya da ders adını manuel yazın" autocomplete="off" />
           <datalist id="manualLessons">${lessonNames}</datalist>
         </div>
         <div class="field span-2"><label>Öğretmen</label>
@@ -309,7 +317,7 @@
         </div>
         <div class="field span-2"><div class="form-note">Kısa not yazarsanız hücrede sınıf/ders yerine yalnızca bu isim görünür.</div></div>
       </div>
-      <div class="form-note" style="margin-top:14px">Sınıf ve <b>ders</b> alanlarına serbest yazabilirsiniz; listede olmayan adlar tanımlara otomatik eklenir. Öğretmen seçimi ders seçilince kendiliğinden dolar. Kaydederken çakışma denetlenir.</div>`,
+      <div class="form-note" style="margin-top:14px">Hazır şablonlara tıklayın ya da ders adını <b>manuel</b> yazın; listede olmayan adlar tanımlara otomatik eklenir. Öğrenci yazdığınızda sınıfı otomatik gelir ve <b>çakışma</b> kontrol edilir. Kaydederken çakışma denetlenir.</div>`,
       foot: `<button class="btn btn-ghost" data-close>Vazgeç</button><button class="btn btn-primary" data-save>${icon('check')} Dersi Yerleştir</button>`,
       onMount(wrap, close) {
         const classInput = wrap.querySelector('[name="class"]');
@@ -317,6 +325,60 @@
         const teacherField = wrap.querySelector('[name="teacher"]');
         const teacherSelect = teacherField && teacherField.tagName === 'SELECT' ? teacherField : null;
         const roomSelect = wrap.querySelector('[name="room"]');
+        const studentInput = wrap.querySelector('[name="student"]');
+        const studentNote = wrap.querySelector('[data-student-note]');
+        let studentConflict = null;
+
+        /* Hazır şablonlar: tıklayınca ders alanına yazılsın */
+        wrap.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => {
+          wrap.querySelectorAll('[data-tpl]').forEach((x) => x.classList.remove('active'));
+          b.classList.add('active');
+          lessonInput.value = b.dataset.tpl;
+          lessonInput.dispatchEvent(new Event('change'));
+        }));
+
+        /* Öğrenci yazılınca sınıfı getir + o saatte sınıf dolu mu bak */
+        const checkStudent = () => {
+          studentConflict = null;
+          if (!studentNote) return;
+          const nm = studentInput.value.trim();
+          if (!nm) {
+            studentNote.className = 'form-note';
+            studentNote.textContent = 'Öğrenci seçilince sınıfı otomatik doldurulur ve o saatte sınıfın dolu olup olmadığı kontrol edilir.';
+            return;
+          }
+          const std = N.util.matchName(nm, store.state.students);
+          if (!std) {
+            studentNote.className = 'form-note warn';
+            studentNote.textContent = 'Öğrenci bulunamadı — çakışma denetlenemez, yine de kaydedebilirsiniz.';
+            return;
+          }
+          const k = std.classId ? store.klass(std.classId) : null;
+          if (classInput && k) classInput.value = k.name;
+          if (!k) {
+            studentNote.className = 'form-note warn';
+            studentNote.textContent = 'Öğrencinin sınıfı kayıtlı değil — çakışma denetlenemedi.';
+            return;
+          }
+          const busy = activePlacements().find((p) => {
+            if (p.day !== day || p.hour !== hour) return false;
+            const a = store.assignment(p.assignmentId);
+            return a && a.classIds.includes(k.id);
+          });
+          if (busy) {
+            const ba = store.assignment(busy.assignmentId);
+            studentConflict = { cls: k, lesson: ba ? lessonName(ba.lessonId) : 'ders' };
+            studentNote.className = 'form-note danger';
+            studentNote.innerHTML = `${icon('alert')} <b>${esc(k.name)}</b> sınıfı bu saatte dolu: <b>${esc(studentConflict.lesson)}</b> — öğrenci bu derse giremez. Farklı bir saat seçin.`;
+          } else {
+            studentNote.className = 'form-note ok';
+            studentNote.innerHTML = `${icon('check')} <b>${esc(k.name)}</b> sınıfı bu saatte boş — çakışma yok.`;
+          }
+        };
+        if (studentInput) {
+          studentInput.addEventListener('change', checkStudent);
+          studentInput.addEventListener('input', () => { if (studentInput.value.trim().length > 2) checkStudent(); });
+        }
 
         /* Ders/sınıf değişince ilgili atamanın öğretmeni ve dersliği otomatik seçilir */
         const autoFill = () => {
@@ -332,6 +394,7 @@
         if (classInput) classInput.addEventListener('change', autoFill);
 
         wrap.querySelector('[data-save]').addEventListener('click', () => {
+          if (studentConflict) return ui.toast('Çakışma var', `${studentConflict.cls.name} sınıfı bu saatte dolu (${studentConflict.lesson})`, 'error');
           const noteText = wrap.querySelector('[name="note"]') ? wrap.querySelector('[name="note"]').value.trim() : '';
           const lessonText = lessonInput.value.trim();
           let targetCls = cls;
@@ -1310,20 +1373,31 @@
           : `<div class="lux-teacher-pick"><span class="lux-label">Sınıf Seç</span></div>
             ${classCardsHtml(pickedClassId)}`;
 
-        /* --- Eşleşen karşı taraf rozetleri --- */
-        const teacherClasses = [];
-        const classTeachers = [];
-        pool.forEach((a) => {
-          (a.classIds || []).forEach((cid) => {
+        /* --- Eşleşen karşı taraf rozetleri: öğretmenin tüm sınıflarındaki dersler (yazılan / kalan) --- */
+        const teacherAsgs = s.assignments.filter((a) => a.teacherId === pickedTeacherId);
+        const byClass = {};
+        teacherAsgs.forEach((a) => (a.classIds || []).forEach((cid) => {
+          if (!byClass[cid]) byClass[cid] = [];
+          byClass[cid].push(a);
+        }));
+        const lvRow = (a) => {
+          const total = Number(a.weeklyHours) || 0;
+          const done = wkPlc.filter((p) => p.assignmentId === a.id).length;
+          const rem = Math.max(0, total - done);
+          return `<span class="lux-lv ${rem ? '' : 'full'}" title="${esc(lessonName(a.lessonId))} · ${done} yazıldı · ${rem} kalan">${esc(lessonName(a.lessonId))}<i>${done}/${total}</i>${rem ? `<em>${rem}k</em>` : ''}</span>`;
+        };
+        const chipHtml = Object.keys(byClass).length
+          ? Object.entries(byClass).map(([cid, list]) => {
             const k = store.klass(cid);
-            if (k && !teacherClasses.some((c) => c.id === cid)) teacherClasses.push(k);
-          });
-          const t = store.teacher(a.teacherId);
-          if (t && !classTeachers.some((x) => x.id === t.id)) classTeachers.push(t);
-        });
-        const chipHtml = planUI.mode === 'class'
-          ? (teacherClasses.length ? teacherClasses.map((c) => `<span class="lux-class-chip">${icon('cap')} ${esc(c.name)}</span>`).join('') : `<span class="lux-class-chip muted">sınıf yok</span>`)
-          : (classTeachers.length ? classTeachers.map((t) => `<span class="lux-class-chip">${icon('users')} ${esc(t.name)}</span>`).join('') : `<span class="lux-class-chip muted">öğretmen yok</span>`);
+            if (!k) return '';
+            const doneAll = list.reduce((m, a) => m + wkPlc.filter((p) => p.assignmentId === a.id).length, 0);
+            const totAll = list.reduce((m, a) => m + (Number(a.weeklyHours) || 0), 0);
+            return `<div class="lux-lv-class ${cid === (pickedClassId || (entity && entity.id)) ? 'active' : ''}">
+              <b>${icon('cap')} ${esc(k.name)}</b><span class="lux-lv-sum">${doneAll}/${totAll}</span>
+              <div class="lux-lv-list">${list.map(lvRow).join('')}</div>
+            </div>`;
+          }).join('')
+          : `<span class="lux-class-chip muted">ders yok</span>`;
 
         /* --- Ders listesi --- */
         const items = withRem.map(({ a, rem }) => {
@@ -1743,7 +1817,7 @@
   const reportUI = { type: 'class', entity: { class: null, teacher: null, room: null }, range: { from: '', to: '' } };
   /* Raporlar · toplu gönderim seçimi (öğretmen id'leri + "ad|ders" anahtarları) */
   const sendUI = { teachers: new Set(), oto: new Set() };
-  const foldUI = { birebir: false, send: false };
+  const foldUI = { birebir: false, send: true };
 
   const REPORT_TYPES = [
     { id: 'sheet', name: 'Çarşaf Ders Programı', sub: 'Tüm öğretmenler · gün × saat', ic: 'table' },
@@ -2426,7 +2500,14 @@
       const sb = root.querySelector('[data-send-many]');
       if (sb) sb.disabled = !n;
     };
-    root.querySelectorAll('[data-fold="send"]').forEach((b) => b.addEventListener('click', () => {
+    root.querySelectorAll('[data-fold="send"]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      foldUI.send = !foldUI.send;
+      redraw();
+    }));
+    /* Başlığa tıklayınca panel açılıp kapansın */
+    root.querySelectorAll('.nav-send .send-head').forEach((h) => h.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
       foldUI.send = !foldUI.send;
       redraw();
     }));
